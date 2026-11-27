@@ -1,85 +1,948 @@
-import { useEffect, useMemo, useState } from 'react';
-import './trading.css';
+import {
+  useEffect,
+  useMemo,
+  useState
+} from "react";
 
-const SYMBOLS = ['XAUUSD', 'BTCUSD', 'EURUSD', 'ETHUSD', 'NAS100'];
-const LABELS = { XAUUSD: 'الذهب', BTCUSD: 'بيتكوين', EURUSD: 'اليورو/الدولار', ETHUSD: 'إيثيريوم', NAS100: 'ناسداك 100' };
-const TV_SYMBOLS = { XAUUSD: 'OANDA:XAUUSD', BTCUSD: 'BINANCE:BTCUSDT', EURUSD: 'OANDA:EURUSD', ETHUSD: 'BINANCE:ETHUSDT', NAS100: 'NASDAQ:NDX' };
-const STORAGE_KEY = 'apex-ai-trader-signals-v1';
-const money = (value, symbol) => Number.isFinite(Number(value)) ? `${symbol === 'EURUSD' ? '' : '$'}${Number(value).toLocaleString('en-US', { minimumFractionDigits: symbol === 'EURUSD' ? 5 : 2, maximumFractionDigits: symbol === 'EURUSD' ? 5 : 2 })}` : '—';
+const fmt = (n) =>
+  Number.isFinite(Number(n))
+    ? Number(n).toFixed(2)
+    : "—";
 
-function TradingViewChart({ symbol, timeframe }) {
-  const interval = { '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240' }[timeframe] || '5';
-  const query = new URLSearchParams({ symbol: TV_SYMBOLS[symbol], interval, theme: 'dark', style: '1', locale: 'en', enable_publishing: 'false', hide_top_toolbar: 'false', hide_legend: 'false', withdateranges: 'true', allow_symbol_change: 'false', studies: 'EMA@tv-basicstudies,RSI@tv-basicstudies,Volume@tv-basicstudies' });
-  return <div className="tv-chart"><iframe title={`TradingView ${symbol}`} src={`https://www.tradingview.com/widgetembed/?${query}`} loading="lazy" allow="clipboard-write; fullscreen" referrerPolicy="origin" /></div>;
-}
+const STORE = "apex_signal_history_v1";
 
 export default function App() {
-  const [symbol, setSymbol] = useState('XAUUSD');
-  const [mode, setMode] = useState('standard');
-  const [timeframe, setTimeframe] = useState('15m');
-  const [market, setMarket] = useState(null);
-  const [marketError, setMarketError] = useState('');
-  const [analysis, setAnalysis] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [signals, setSignals] = useState(() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } });
 
-  const fetchMarket = async (targetSymbol = symbol) => {
-    const response = await fetch(`/api/market?symbols=${encodeURIComponent(targetSymbol)}`, { cache: 'no-store' });
-    const payload = await response.json();
-    if (!response.ok || !payload.success) throw new Error(payload.error || 'تعذر تحميل بيانات السوق');
-    return payload.data[targetSymbol];
-  };
+  const [mode, setMode] = useState("MAIN");
+
+  const [interval, setInterval] = useState("15min");
+
+  const [market, setMarket] = useState(null);
+
+  const [signal, setSignal] = useState(null);
+
+  const [history, setHistory] = useState(() => {
+
+    try {
+
+      return JSON.parse(
+        localStorage.getItem(STORE) || "[]"
+      );
+
+    } catch {
+
+      return [];
+
+    }
+
+  });
+
+  const [loadingMarket, setLoadingMarket] =
+    useState(false);
+
+  const [analyzing, setAnalyzing] =
+    useState(false);
+
+  const [error, setError] = useState("");
+
+  const [lastUpdated, setLastUpdated] =
+    useState(null);
+
+  const selectedInterval =
+    mode === "SCALPING"
+      ? "1min"
+      : interval;
+
+  async function loadMarket(showSpinner = false) {
+
+    if (showSpinner) {
+      setLoadingMarket(true);
+    }
+
+    try {
+
+      const response = await fetch(
+        `/api/market?interval=${encodeURIComponent(selectedInterval)}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Market request failed"
+        );
+      }
+
+      setMarket(data);
+
+      setLastUpdated(new Date());
+
+      setError("");
+
+    } catch (e) {
+
+      setError(e.message);
+
+    } finally {
+
+      if (showSpinner) {
+        setLoadingMarket(false);
+      }
+
+    }
+
+  }
 
   useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try { const quote = await fetchMarket(symbol); if (active) { setMarket(quote); setMarketError(''); } }
-      catch (error) { if (active) { setMarket(null); setMarketError(error.message); } }
-    };
-    refresh();
-    const timer = setInterval(refresh, 60_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [symbol]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(signals)); }, [signals]);
-  useEffect(() => { setAnalysis(null); }, [symbol, mode, timeframe]);
 
-  const selectMode = (nextMode) => {
-    setMode(nextMode);
-    setTimeframe(nextMode === 'scalp' ? '1m' : '15m');
-  };
+    loadMarket(true);
 
-  const analyze = async () => {
-    setLoading(true); setMarketError(''); setAnalysis(null);
+  }, [selectedInterval]);
+
+  useEffect(() => {
+
+    const id = setInterval(() => {
+
+      loadMarket(false);
+
+    }, 15000);
+
+    return () => clearInterval(id);
+
+  }, [selectedInterval]);
+
+  useEffect(() => {
+
+    localStorage.setItem(
+      STORE,
+      JSON.stringify(history.slice(0, 100))
+    );
+
+  }, [history]);
+
+  async function analyze() {
+
+    if (!market) return;
+
+    setAnalyzing(true);
+
+    setError("");
+
+    setSignal(null);
+
     try {
-      const fresh = await fetchMarket(symbol);
-      setMarket(fresh);
-      if (!Number.isFinite(Number(fresh?.price)) || !fresh?.updatedAt) throw new Error('السعر غير متوفر أو لا يحمل توق��تاً صالحاً.');
-      const response = await fetch('/api/analyze', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ symbol, mode, timeframe, candles: fresh.candles, livePrice: fresh.price, quoteUpdatedAt: fresh.updatedAt }),
-      });
-      const payload = await response.json();
-      if (!response.ok || !payload.success) throw new Error(payload.error || 'تعذر إكمال تحليل Gemini');
-      setAnalysis(payload);
-      if (payload.approved && payload.trade) setSignals((old) => [{ id: `${Date.now()}`, symbol, direction: payload.trade.direction, entry: payload.trade.entry, status: 'open', score: payload.score, createdAt: new Date().toLocaleString() }, ...old].slice(0, 30));
-    } catch (error) { setMarketError(error.message); }
-    finally { setLoading(false); }
-  };
 
-  const resolve = (id, status) => setSignals((all) => all.map((item) => item.id === id ? { ...item, status } : item));
-  const closed = useMemo(() => signals.filter((item) => item.status !== 'open'), [signals]);
-  const wins = useMemo(() => closed.filter((item) => ['win1', 'win2', 'win3'].includes(item.status)).length, [closed]);
+      const response = await fetch(
+        "/api/analyze",
+        {
 
-  return <div className="app-shell" dir="rtl">
-    <header className="topbar"><div><p className="eyebrow">Apex AI Trader</p><h1>تحليل السوق بالذكاء الاصطناعي</h1><p className="muted">Gemini + بيانات OHLC من المزود • توصيات تحليلية فقط</p></div><div className="status-pill"><span className="live-dot" />{market ? `${market.source} • ${new Date(market.updatedAt).toLocaleTimeString()}` : 'بانتظار بيانات السوق'}</div></header>
-    <section className="notice prominent-warning"><strong>مخاطر السوق:</strong> لا يوجد ضمان للدقة أو الربح أو التطابق مع MT5. لا يرسل النظام أوامر للوسيط. سرّع قرارك لا يعني أن مصدر البيانات لحظي؛ حداثته تعتمد على المزود والخطة.</section>
-    <section className="mode-cards"><button className={mode === 'standard' ? 'mode-card active' : 'mode-card'} onClick={() => selectMode('standard')}><strong>التحليل المتوازن</strong><span>اتجاه وإعداد على M15</span></button><button className={mode === 'scalp' ? 'mode-card active' : 'mode-card'} onClick={() => selectMode('scalp')}><strong>السكالبينغ السريع</strong><span>إعداد على M1</span></button></section>
-    <section className="controls panel"><label>الأصل<select value={symbol} onChange={(e) => setSymbol(e.target.value)}>{SYMBOLS.map((item) => <option key={item} value={item}>{LABELS[item]} ({item})</option>)}</select></label><label>فريم الدخول<select value={timeframe} onChange={(e) => setTimeframe(e.target.value)}><option value="1m">M1</option><option value="5m">M5</option><option value="15m">M15</option></select></label><button className="analyze-btn" disabled={loading || !market} onClick={analyze}>{loading ? 'جارٍ تحديث السوق والتحليل…' : 'حدّث السعر وحلل بـGemini'}</button></section>
-    {marketError && <p className="notice error">{marketError}</p>}{market?.note && <p className="notice">{market.note}</p>}
-    <section className="market-strip panel"><div><span>الأصل</span><strong>{LABELS[symbol]} ({symbol})</strong></div><div><span>السعر من المزود</span><strong>{money(market?.price, symbol)}</strong></div><div><span>المصدر</span><strong>{market?.source || '—'}</strong></div><div><span>وقت بيانات المزود</span><strong>{market?.updatedAt ? new Date(market.updatedAt).toLocaleTimeString() : '—'}</strong></div><div><span>بيانات OHLC</span><strong>{market?.tradableAnalysis ? 'متاحة' : 'غير متاحة'}</strong></div></section>
-    <section className="panel chart-panel"><div className="result-heading"><div><p className="eyebrow">TradingView Advanced Chart</p><h2>{LABELS[symbol]} • {symbol}</h2></div><span className="muted">للمشاهدة فقط؛ لا يمرر widget بياناته إلى Gemini</span></div><TradingViewChart symbol={symbol} timeframe={timeframe}/></section>
-    {analysis && <section className="result panel"><div className="result-heading"><div><p className="eyebrow">تحليل Gemini المقيّد ببيانات OHLC</p><h2 className={analysis.signal === 'BUY' ? 'up' : analysis.signal === 'SELL' ? 'down' : ''}>{analysis.signal === 'WAIT' ? 'انتظار — لا توجد صفقة' : `${analysis.signal} • ${LABELS[symbol]}`}</h2></div><strong className="score">{Number.isFinite(analysis.score) ? `${analysis.score}/100` : '—'}<small> نقاط فنية</small></strong></div><p className="muted">ثقة Gemini التحليلية: {analysis.aiConfidence ?? '—'}/100 (ليست احتمال ربح) • {analysis.marketRegime} • {analysis.selectedTimeframe}</p>{analysis.trade && <div className="trade-grid">{[['دخول',analysis.trade.entry],['وقف ديناميكي ATR/بنية',analysis.trade.stopLoss],['TP1 • 1.5R',analysis.trade.tp1],['TP2 • 2R',analysis.trade.tp2],['TP3 • 2.5R',analysis.trade.tp3],['نقطة التعادل المقترحة',analysis.trade.breakEven]].map(([label,value]) => <div className="metric" key={label}><span>{label}</span><strong>{money(value,symbol)}</strong></div>)}</div>}{analysis.ai && <p className="metric"><strong>{analysis.ai.rationale}</strong><span>{analysis.ai.setup}</span></p>}{analysis.scoreComponents?.[analysis.candidateDirection] && <><h3>تفاصيل التقييم</h3><div className="timeframe-grid">{Object.entries(analysis.scoreComponents[analysis.candidateDirection]).map(([key,value]) => <div className="metric" key={key}><span>{key}</span><strong>{value.earned}/{value.max} {value.passed ? '✓' : '—'}</strong></div>)}</div></>}{analysis.indicators && <div className="timeframe-grid">{Object.entries(analysis.indicators).map(([frame,values]) => <article className="metric" key={frame}><h3>{frame}</h3>{Object.entries(values).map(([key,value]) => <p key={key}><span>{key}</span><strong>{String(value)}</strong></p>)}</article>)}</div>}<ul className="reasons">{(analysis.reasons || []).map((reason,index) => <li key={index}>{reason}</li>)}</ul><p className="notice">{analysis.riskNotice}</p></section>}
-    <section className="panel history"><div className="result-heading"><h2>سجل الإشارات (إغلاق يدوي)</h2><span>نسبة الفوز المعلّمة: {closed.length ? `${(wins / closed.length * 100).toFixed(1)}%` : '—'}</span></div>{signals.length ? signals.map((item) => <div className="history-row" key={item.id}><strong>{LABELS[item.symbol]} • {item.direction}</strong><span>{money(item.entry,item.symbol)} • {item.score}/100</span><div>{['win1','win2','win3','loss'].map((status) => <button className="small-btn" key={status} onClick={() => resolve(item.id,status)}>{status === 'loss' ? 'خسارة' : `ربح ${status.slice(-1)}`}</button>)}</div></div>) : <p className="muted">لا توجد إشارات معتمدة.</p>}</section>
-    <footer className="disclaimer">Gemini يحلل البيانات المرسلة فقط؛ لا يعرف بيانات سوق أو أخبار مباشرة خارجها. مستويات المخاطرة محسوبة آلياً من ATR وبنية OHLC ويتم التحقق منها خادمياً. لا يعمل Breakeven أو trailing أو Stop Hunt على حساب وسيط؛ هذه توصيات/ملاحظات فقط. لا تعتمد على النظام وحده لاتخاذ قرارات مالية.</footer>
-  </div>;
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json"
+          },
+
+          body: JSON.stringify({
+
+            candles: market.candles,
+
+            metrics: market.metrics,
+
+            mode,
+
+            interval: selectedInterval,
+
+            symbol: market.symbol
+
+          })
+
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+
+        throw new Error(
+          data.error || "Analysis failed"
+        );
+
+      }
+
+      setSignal(data);
+
+      if (data.decision !== "WAIT") {
+
+        setHistory(prev => [
+
+          {
+            ...data,
+
+            id: `${Date.now()}`,
+
+            status: "OPEN"
+
+          },
+
+          ...prev
+
+        ].slice(0, 100));
+
+      }
+
+    } catch (e) {
+
+      setError(e.message);
+
+    } finally {
+
+      setAnalyzing(false);
+
+    }
+
+  }
+
+  function markResult(id, status) {
+
+    setHistory(prev =>
+
+      prev.map(item =>
+
+        item.id === id
+          ? { ...item, status }
+          : item
+
+      )
+
+    );
+
+  }
+
+  const stats = useMemo(() => {
+
+    const closed = history.filter(x =>
+
+      x.status === "WIN" ||
+      x.status === "LOSS"
+
+    );
+
+    const wins = closed.filter(
+      x => x.status === "WIN"
+    ).length;
+
+    return {
+
+      total: history.length,
+
+      closed: closed.length,
+
+      winRate: closed.length
+        ? Math.round(wins / closed.length * 100)
+        : 0
+
+    };
+
+  }, [history]);
+
+  return (
+
+    <main className="app-shell">
+
+      <header className="topbar">
+
+        <div className="brand">
+
+          <div className="brand-mark">
+            A
+          </div>
+
+          <div>
+
+            <strong>
+              APEX <span>AI TRADER</span>
+            </strong>
+
+            <small>
+              INTELLIGENT MARKET ANALYSIS
+            </small>
+
+          </div>
+
+        </div>
+
+        <div className="live-pill">
+
+          <i />
+
+          MARKET FEED
+
+          {market
+            ? "CONNECTED"
+            : "CONNECTING"}
+
+        </div>
+
+      </header>
+
+      <section className="hero">
+
+        <div>
+
+          <p className="eyebrow">
+            GOLD • XAU/USD
+          </p>
+
+          <h1>
+            لوحة تحليل السوق الذكية
+          </h1>
+
+          <p className="muted">
+            تحليل فني مدعوم بالذكاء الاصطناعي وإدارة مخاطر ديناميكية.
+          </p>
+
+        </div>
+
+        <div className="price-box">
+
+          <small>
+            آخر سعر متاح من مزود البيانات
+          </small>
+
+          <strong>
+            {fmt(market?.metrics?.price)}
+          </strong>
+
+          <span>
+
+            {market?.symbol || "XAU/USD"}
+
+            <b className={
+              market?.metrics?.change >= 0
+                ? "positive"
+                : "negative"
+            }>
+
+              {market
+                ? `${market.metrics.change >= 0 ? "+" : ""}${fmt(market.metrics.change)}`
+                : ""}
+
+            </b>
+
+          </span>
+
+        </div>
+
+      </section>
+
+      {error && (
+
+        <div className="error-banner">
+
+          ⚠ {error}
+
+        </div>
+
+      )}
+
+      <section className="metrics-grid">
+
+        <Metric
+          label="RSI (14)"
+          value={fmt(market?.metrics?.rsi14)}
+        />
+
+        <Metric
+          label="EMA 9"
+          value={fmt(market?.metrics?.ema9)}
+        />
+
+        <Metric
+          label="EMA 21"
+          value={fmt(market?.metrics?.ema21)}
+        />
+
+        <Metric
+          label="EMA 50"
+          value={fmt(market?.metrics?.ema50)}
+        />
+
+        <Metric
+          label="ATR (14)"
+          value={fmt(market?.metrics?.atr14)}
+        />
+
+      </section>
+
+      <section className="workspace">
+
+        <div className="panel controls-panel">
+
+          <div className="panel-heading">
+
+            <div>
+
+              <p className="eyebrow">
+                ANALYSIS ENGINE
+              </p>
+
+              <h2>
+                إعداد التحليل
+              </h2>
+
+            </div>
+
+            <span className="tag">
+              AI POWERED
+            </span>
+
+          </div>
+
+          <div className="mode-switch">
+
+            <button
+
+              className={
+                mode === "MAIN"
+                  ? "active"
+                  : ""
+              }
+
+              onClick={() => setMode("MAIN")}
+
+            >
+              التحليل الرئيسي
+
+            </button>
+
+            <button
+
+              className={
+                mode === "SCALPING"
+                  ? "active"
+                  : ""
+              }
+
+              onClick={() => setMode("SCALPING")}
+
+            >
+              سكالبينج M1
+
+            </button>
+
+          </div>
+
+          {mode === "MAIN" && (
+
+            <label className="field-label">
+
+              الإطار الزمني
+
+              <select
+
+                value={interval}
+
+                onChange={e =>
+                  setInterval(e.target.value)
+                }
+
+              >
+
+                <option value="15min">
+                  15 دقيقة
+                </option>
+
+                <option value="30min">
+                  30 دقيقة
+                </option>
+
+                <option value="1h">
+                  ساعة
+                </option>
+
+                <option value="4h">
+                  4 ساعات
+                </option>
+
+              </select>
+
+            </label>
+
+          )}
+
+          {mode === "SCALPING" && (
+
+            <div className="fixed-interval">
+
+              الإطار الزمني:
+
+              <b>
+                M1 — دقيقة واحدة
+              </b>
+
+            </div>
+
+          )}
+
+          <div className="feed-row">
+
+            <span>
+              حالة بيانات السوق
+            </span>
+
+            <b className={
+              market
+                ? "positive"
+                : "negative"
+            }>
+
+              {market
+                ? "متصل"
+                : "غير متصل"}
+
+            </b>
+
+          </div>
+
+          <div className="feed-row">
+
+            <span>
+              آخر تحديث
+            </span>
+
+            <b>
+
+              {lastUpdated
+                ? lastUpdated.toLocaleTimeString("ar")
+                : "—"}
+
+            </b>
+
+          </div>
+
+          <button
+
+            className="primary-btn"
+
+            disabled={!market || analyzing}
+
+            onClick={analyze}
+
+          >
+
+            {analyzing
+
+              ? <>
+
+                  <span className="spinner" />
+
+                  جارٍ التحليل...
+
+                </>
+
+              : "✦ ابدأ التحليل الذكي"
+
+            }
+
+          </button>
+
+          <button
+
+            className="secondary-btn"
+
+            onClick={() => loadMarket(true)}
+
+            disabled={loadingMarket}
+
+          >
+
+            {loadingMarket
+              ? "جارٍ تحديث السوق..."
+              : "تحديث بيانات السوق"}
+
+          </button>
+
+          <p className="hint">
+
+            يتم تحديث البيانات تلقائياً كل 15 ثانية.
+            سرعة التحديث الفعلية تعتمد على مزود البيانات وحدود خطته.
+
+          </p>
+
+        </div>
+
+        <div className="panel result-panel">
+
+          <div className="panel-heading">
+
+            <div>
+
+              <p className="eyebrow">
+                LATEST SIGNAL
+              </p>
+
+              <h2>
+                نتيجة التحليل
+              </h2>
+
+            </div>
+
+            <span className="tag">
+              LIVE ANALYSIS
+            </span>
+
+          </div>
+
+          {!signal ? (
+
+            <div className="empty-state">
+
+              <div className="empty-icon">
+                ⌁
+              </div>
+
+              <h3>
+                لا توجد نتيجة تحليل بعد
+              </h3>
+
+              <p>
+                اختر وضع التحليل ثم اضغط على زر ابدأ التحليل الذكي.
+              </p>
+
+            </div>
+
+          ) : (
+
+            <div className="signal-result">
+
+              <div className="signal-top">
+
+                <span className={
+                  `decision ${signal.decision.toLowerCase()}`
+                }>
+
+                  {signal.decision}
+
+                </span>
+
+                <div>
+
+                  <small>
+                    درجة الثقة التقديرية
+                  </small>
+
+                  <strong>
+                    {signal.confidence}%
+                  </strong>
+
+                </div>
+
+              </div>
+
+              <p className="rationale">
+                {signal.rationale}
+              </p>
+
+              {signal.plan && (
+
+                <div className="levels-grid">
+
+                  <Level
+                    label="ENTRY"
+                    value={signal.plan.entry}
+                  />
+
+                  <Level
+                    label="STOP LOSS"
+                    value={signal.plan.stopLoss}
+                  />
+
+                  {signal.plan.takeProfits.map(tp => (
+
+                    <Level
+
+                      key={tp.name}
+
+                      label={tp.name}
+
+                      value={tp.price}
+
+                    />
+
+                  ))}
+
+                </div>
+
+              )}
+
+              <div className="risk-note">
+
+                <b>
+                  مخاطر:
+                </b>
+
+                {signal.risks}
+
+              </div>
+
+              <small className="disclaimer">
+                {signal.disclaimer}
+              </small>
+
+            </div>
+
+          )}
+
+        </div>
+
+      </section>
+
+      <section className="panel history-panel">
+
+        <div className="panel-heading">
+
+          <div>
+
+            <p className="eyebrow">
+              TRACK RECORD
+            </p>
+
+            <h2>
+              سجل الإشارات والأداء
+            </h2>
+
+          </div>
+
+          <div className="stats">
+
+            <span>
+              الإشارات <b>{stats.total}</b>
+            </span>
+
+            <span>
+              المغلقة <b>{stats.closed}</b>
+            </span>
+
+            <span>
+              نسبة الفوز <b>{stats.winRate}%</b>
+            </span>
+
+          </div>
+
+        </div>
+
+        <div className="table-wrap">
+
+          <table>
+
+            <thead>
+
+              <tr>
+
+                <th>الوقت</th>
+
+                <th>النظام</th>
+
+                <th>الإشارة</th>
+
+                <th>الثقة</th>
+
+                <th>الدخول</th>
+
+                <th>وقف الخسارة</th>
+
+                <th>TP1</th>
+
+                <th>الحالة</th>
+
+                <th>تحديث النتيجة</th>
+
+              </tr>
+
+            </thead>
+
+            <tbody>
+
+              {history.length === 0 ? (
+
+                <tr>
+
+                  <td
+                    colSpan="9"
+                    className="no-data"
+                  >
+
+                    لا توجد إشارات محفوظة حتى الآن.
+
+                  </td>
+
+                </tr>
+
+              ) : (
+
+                history.map(item => (
+
+                  <tr key={item.id}>
+
+                    <td>
+                      {new Date(
+                        item.generatedAt
+                      ).toLocaleString("ar")}
+                    </td>
+
+                    <td>
+                      {item.mode}
+                    </td>
+
+                    <td>
+
+                      <b className={
+                        item.decision === "BUY"
+                          ? "positive"
+                          : "negative"
+                      }>
+
+                        {item.decision}
+
+                      </b>
+
+                    </td>
+
+                    <td>
+                      {item.confidence}%
+                    </td>
+
+                    <td>
+                      {fmt(item.plan?.entry)}
+                    </td>
+
+                    <td>
+                      {fmt(item.plan?.stopLoss)}
+                    </td>
+
+                    <td>
+                      {fmt(
+                        item.plan?.takeProfits?.[0]?.price
+                      )}
+                    </td>
+
+                    <td>
+
+                      <span className="status">
+                        {item.status}
+                      </span>
+
+                    </td>
+
+                    <td>
+
+                      {item.status === "OPEN" ? (
+
+                        <>
+
+                          <button
+
+                            className="mini win"
+
+                            onClick={() =>
+                              markResult(item.id, "WIN")
+                            }
+
+                          >
+                            ربح
+                          </button>
+
+                          <button
+
+                            className="mini loss"
+
+                            onClick={() =>
+                              markResult(item.id, "LOSS")
+                            }
+
+                          >
+                            خسارة
+                          </button>
+
+                        </>
+
+                      ) : "—"}
+
+                    </td>
+
+                  </tr>
+
+                ))
+
+              )}
+
+            </tbody>
+
+          </table>
+
+        </div>
+
+        <p className="hint">
+
+          السجل محفوظ محلياً في هذا المتصفح.
+          تحديث WIN/LOSS يدوي للتوثيق فقط.
+
+        </p>
+
+      </section>
+
+      <footer>
+
+        APEX AI TRADER
+
+        <span> • </span>
+
+        أداة تحليل تعليمية؛ ليست نظام تنفيذ صفقات أو ضماناً للربح.
+
+      </footer>
+
+    </main>
+
+  );
+
 }
+
+function Metric({ label, value }) {
+
+  return (
+
+    <div className="metric-card">
+
+      <span>
+        {label}
+      </span>
+
+      <strong>
+        {value}
+      </strong>
+
+    </div>
+
+  );
+
+}
+
+function Level({ label, value }) {
+
+  return (
+
+    <div className="level">
+
+      <span>
+        {label}
+      </span>
+
+      <b>
+        {fmt(value)}
+      </b>
+
+    </div>
+
+  );
+
+      }
