@@ -1,97 +1,292 @@
-const SYMBOLS = {
-  XAUUSD: { twelveData: 'XAU/USD' },
-  BTCUSD: { twelveData: 'BTC/USD', binance: 'BTCUSDT' },
-  EURUSD: { twelveData: 'EUR/USD' },
-  ETHUSD: { twelveData: 'ETH/USD', binance: 'ETHUSDT' },
-  NAS100: { twelveData: 'NDX' },
+const json = (res, status, body) => {
+
+  res.status(status).setHeader(
+    "Content-Type",
+    "application/json; charset=utf-8"
+  );
+
+  res.setHeader("Cache-Control", "no-store");
+
+  return res.end(JSON.stringify(body));
+
 };
-const MINUTE_MS = 60_000;
-const MAX_AGE_MS = 3 * MINUTE_MS;
-const TIMEFRAME_MS = { '1m': MINUTE_MS, '5m': 5 * MINUTE_MS, '15m': 15 * MINUTE_MS };
+
+const INTERVALS = new Set([
+  "1min",
+  "5min",
+  "15min",
+  "30min",
+  "1h",
+  "4h"
+]);
+
+function ema(values, period) {
+
+  if (values.length < period) return null;
+
+  const k = 2 / (period + 1);
+
+  let value =
+    values.slice(0, period)
+      .reduce((a, b) => a + b, 0) / period;
+
+  for (let i = period; i < values.length; i++) {
+
+    value =
+      values[i] * k + value * (1 - k);
+
+  }
+
+  return value;
+
+}
+
+function rsi(values, period = 14) {
+
+  if (values.length <= period) return null;
+
+  let gains = 0;
+  let losses = 0;
+
+  for (let i = 1; i <= period; i++) {
+
+    const d = values[i] - values[i - 1];
+
+    if (d > 0) gains += d;
+    else losses -= d;
+
+  }
+
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
+
+  for (let i = period + 1; i < values.length; i++) {
+
+    const d = values[i] - values[i - 1];
+
+    avgGain =
+      (avgGain * (period - 1) +
+        Math.max(d, 0)) / period;
+
+    avgLoss =
+      (avgLoss * (period - 1) +
+        Math.max(-d, 0)) / period;
+
+  }
+
+  if (avgLoss === 0) return 100;
+
+  return 100 - 100 / (1 + avgGain / avgLoss);
+
+}
+
+function atr(candles, period = 14) {
+
+  if (candles.length <= period) return null;
+
+  const trs = [];
+
+  for (let i = 1; i < candles.length; i++) {
+
+    const c = candles[i];
+    const p = candles[i - 1];
+
+    trs.push(
+      Math.max(
+        c.high - c.low,
+        Math.abs(c.high - p.close),
+        Math.abs(c.low - p.close)
+      )
+    );
+
+  }
+
+  return trs.slice(-period)
+    .reduce((a, b) => a + b, 0) / period;
+
+}
 
 export default async function handler(req, res) {
-  if (req.method !== 'GET') return res.status(405).json({ success: false, error: 'Method not allowed' });
-  const requested = String(req.query?.symbols || 'all').toUpperCase();
-  const symbols = requested === 'ALL' ? Object.keys(SYMBOLS) : requested.split(',').map((item) => item.trim());
-  if (!symbols.length || symbols.some((symbol) => !SYMBOLS[symbol])) return res.status(400).json({ success: false, error: 'Unsupported symbol.' });
-  try {
-    const entries = await Promise.all(symbols.map(async (symbol) => [symbol, await fetchMarket(symbol)]));
-    return res.status(200).json({ success: true, timestamp: Date.now(), data: Object.fromEntries(entries) });
-  } catch (error) {
-    return res.status(503).json({ success: false, error: error?.message || 'Live market data unavailable; no substitute price was used.', data: {} });
+
+  if (req.method !== "GET") {
+
+    return json(res, 405, {
+      error: "Method not allowed"
+    });
+
   }
-}
 
-async function fetchMarket(symbol) {
-  const key = String(process.env.TWELVE_DATA_API_KEY || '').trim();
-  if (key) return fetchTwelveData(symbol, key);
-  if (symbol === 'XAUUSD') return fetchXauSpot();
-  if (SYMBOLS[symbol].binance) return fetchBinance(symbol);
-  throw new Error(`${symbol} requires TWELVE_DATA_API_KEY for spot quotes and real OHLC candles. No synthetic or futures data is used.`);
-}
+  const apiKey = process.env.TWELVE_DATA_API_KEY;
 
-async function fetchXauSpot() {
-  const response = await fetch('https://xaus.com/api/v1/spot?compact=1', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000), cache: 'no-store' });
-  if (!response.ok) throw new Error(`XAUS spot provider returned HTTP ${response.status}`);
-  const data = await response.json();
-  const price = Number(data.spot_usd_oz ?? data.xau?.price);
-  const updatedAt = Date.parse(data.data_state?.as_of || data.updated_at || '');
-  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(updatedAt)) throw new Error('XAUS returned an invalid spot quote.');
-  assertFresh(updatedAt, 'XAUUSD');
-  if (data.data_state?.status !== 'fresh') throw new Error(`XAU/USD quote is ${data.data_state?.status || 'not confirmed fresh'}.`);
-  return { symbol: 'XAUUSD', price, change: null, source: 'XAUS indicative XAU/USD spot', updatedAt, freshness: 'fresh', candles: null, candleInterval: null, tradableAnalysis: false, note: 'Spot quote only. This source does not supply the real multi-timeframe candles required for technical analysis.' };
-}
+  if (!apiKey) {
 
-async function fetchBinance(symbol) {
-  const pair = SYMBOLS[symbol].binance;
-  const response = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=1m&limit=1000`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000), cache: 'no-store' });
-  if (!response.ok) throw new Error(`Binance ${symbol} provider returned HTTP ${response.status}`);
-  const rows = await response.json();
-  const candles = rows.map((r) => ({ time: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]), closeTime: Number(r[6]) }))
-    .filter((c) => validCandle(c) && c.closeTime < Date.now()).sort((a, b) => a.time - b.time);
-  if (candles.length < 205) throw new Error(`Insufficient real Binance OHLC candles for ${symbol}.`);
-  const last = candles.at(-1);
-  assertFresh(last.closeTime, symbol);
-  const clean = candles.map(({ closeTime, ...c }) => c);
-  return { symbol, price: last.close, change: null, source: `Binance spot (${pair})`, updatedAt: last.closeTime, freshness: 'provider timestamp checked', candles: { '1m': clean, '5m': aggregate(clean, 5), '15m': aggregate(clean, 15) }, candleInterval: '1m', tradableAnalysis: true };
-}
+    return json(res, 503, {
+      error: "TWELVE_DATA_API_KEY is not configured."
+    });
 
-async function fetchTwelveData(symbol, key) {
-  // Fetch actual 1m and 15m bars independently: aggregating 1m history cannot
-  // provide the 200+ completed M15 bars required for EMA 200.
-  const [minuteBars, fifteenMinuteBars] = await Promise.all([
-    requestTimeSeries(symbol, key, '1min', 1500),
-    requestTimeSeries(symbol, key, '15min', 240),
-  ]);
-  const minute = minuteBars.filter(validCandle).sort((a, b) => a.time - b.time);
-  const quarterHour = fifteenMinuteBars.filter(validCandle).sort((a, b) => a.time - b.time);
-  if (minute.length < 205 || quarterHour.length < 205) throw new Error(`Twelve Data returned insufficient real 1m/15m candles for ${symbol}; check symbol access, plan, and output limits.`);
-  const last = minute.at(-1);
-  const updatedAt = last.time + MINUTE_MS;
-  assertFresh(updatedAt, symbol);
-  const candles5 = aggregate(minute, 5);
-  if (candles5.length < 60) throw new Error(`Twelve Data returned insufficient real M5 candles for ${symbol}.`);
-  return {
-    symbol, price: last.close, change: null, source: 'Twelve Data spot OHLC (plan-dependent)', updatedAt,
-    freshness: 'provider timestamp checked', candles: { '1m': minute, '5m': candles5, '15m': quarterHour },
-    candleInterval: '1m + provider 15m', tradableAnalysis: true,
-  };
-}
+  }
 
-async function requestTimeSeries(symbol, key, interval, outputsize) {
-  const params = new URLSearchParams({ symbol: SYMBOLS[symbol].twelveData, interval, outputsize: String(outputsize), apikey: key, order: 'ASC', timezone: 'UTC' });
-  const response = await fetch(`https://api.twelvedata.com/time_series?${params}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000), cache: 'no-store' });
-  const data = await response.json();
-  if (!response.ok || data.status === 'error' || !Array.isArray(data.values)) throw new Error(data.message || `Twelve Data cannot provide ${symbol} ${interval} spot candles.`);
-  return data.values.map((r) => ({ time: Date.parse(`${String(r.datetime).replace(' ', 'T')}Z`), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) || 0 }));
-}
+  const interval = String(
+    req.query.interval || "15min"
+  );
 
-function assertFresh(time, symbol) {
-  if (!Number.isFinite(time) || Date.now() - time > MAX_AGE_MS || time > Date.now() + 30_000) throw new Error(`${symbol} quote is older than 3 minutes or has an invalid timestamp; refusing stale data.`);
-}
-function validCandle(c) { return Number.isFinite(c.time) && c.time > 0 && [c.open, c.high, c.low, c.close].every((n) => Number.isFinite(n) && n > 0) && c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close); }
-function aggregate(candles, minutes) {
-  const size = TIMEFRAME_MS[`${minutes}m`], map = new Map();
-  for (const c of candles) { const t = Math.floor(c.time / size) * size, bar = map.get(t); if (!bar) map.set(t, { time: t, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }); else { bar.high = Math.max(bar.high, c.high); bar.low = Math.min(bar.low, c.low); bar.close = c.close; bar.volume += c.volume; } }
-  return [...map.values()].slice(-600);
-}
+  if (!INTERVALS.has(interval)) {
+
+    return json(res, 400, {
+      error: "Unsupported interval."
+    });
+
+  }
+
+  const symbol =
+    String(process.env.MARKET_SYMBOL || "XAU/USD");
+
+  const outputsize = Math.min(
+    500,
+    Math.max(
+      60,
+      Number(process.env.MARKET_OUTPUTSIZE || 200)
+    )
+  );
+
+  try {
+
+    const url = new URL(
+      "https://api.twelvedata.com/time_series"
+    );
+
+    url.search = new URLSearchParams({
+
+      symbol,
+
+      interval,
+
+      outputsize: String(outputsize),
+
+      apikey: apiKey,
+
+      format: "JSON",
+
+      order: "ASC"
+
+    }).toString();
+
+    const upstream = await fetch(url, {
+
+      signal: AbortSignal.timeout(12000)
+
+    });
+
+    const data = await upstream.json();
+
+    if (
+      !upstream.ok ||
+      data.status === "error" ||
+      !Array.isArray(data.values)
+    ) {
+
+      const message =
+        data.message ||
+        `Market provider returned HTTP ${upstream.status}`;
+
+      return json(res, 502, {
+        error: message,
+        provider: "Twelve Data"
+      });
+
+    }
+
+    const candles = data.values.map(v => ({
+
+      time: v.datetime,
+
+      open: Number(v.open),
+
+      high: Number(v.high),
+
+      low: Number(v.low),
+
+      close: Number(v.close),
+
+      volume:
+        v.volume == null
+          ? null
+          : Number(v.volume)
+
+    })).filter(c =>
+      [
+        c.open,
+        c.high,
+        c.low,
+        c.close
+      ].every(Number.isFinite)
+    );
+
+    if (candles.length < 30) {
+
+      return json(res, 502, {
+        error: "Not enough candles returned."
+      });
+
+    }
+
+    const closes = candles.map(c => c.close);
+
+    const last = candles[candles.length - 1];
+
+    const previous = candles[candles.length - 2];
+
+    const metrics = {
+
+      price: last.close,
+
+      previousClose: previous.close,
+
+      change: last.close - previous.close,
+
+      ema9: ema(closes, 9),
+
+      ema21: ema(closes, 21),
+
+      ema50: ema(closes, 50),
+
+      rsi14: rsi(closes, 14),
+
+      atr14: atr(candles, 14),
+
+      lastCandleTime: last.time
+
+    };
+
+    return json(res, 200, {
+
+      symbol,
+
+      interval,
+
+      candles,
+
+      metrics,
+
+      provider: "Twelve Data",
+
+      receivedAt: new Date().toISOString()
+
+    });
+
+  } catch (error) {
+
+    return json(res, 502, {
+
+      error:
+        error.name === "TimeoutError"
+          ? "Market data request timed out."
+          : "Unable to retrieve market data.",
+
+      detail: error.message
+
+    });
+
+  }
+
+  }
