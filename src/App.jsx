@@ -15,7 +15,7 @@ export default function App() {
 
   const [mode, setMode] = useState("MAIN");
 
-  const [interval, setInterval] = useState("15min");
+  const [interval, setSelectedInterval] = useState("15min");
 
   const [market, setMarket] = useState(null);
 
@@ -48,11 +48,15 @@ export default function App() {
   const [lastUpdated, setLastUpdated] =
     useState(null);
 
+
+  // تحديد الفريم حسب وضع التحليل
   const selectedInterval =
     mode === "SCALPING"
       ? "1min"
       : interval;
 
+
+  // جلب بيانات السوق
   async function loadMarket(showSpinner = false) {
 
     if (showSpinner) {
@@ -68,9 +72,11 @@ export default function App() {
       const data = await response.json();
 
       if (!response.ok) {
+
         throw new Error(
           data.error || "Market request failed"
         );
+
       }
 
       setMarket(data);
@@ -93,24 +99,30 @@ export default function App() {
 
   }
 
+
+  // تحميل بيانات السوق عند تغيير الفريم
   useEffect(() => {
 
     loadMarket(true);
 
   }, [selectedInterval]);
 
+
+  // تحديث بيانات السوق تلقائياً كل 15 ثانية
   useEffect(() => {
 
-    const id = setInterval(() => {
+    const id = window.setInterval(() => {
 
       loadMarket(false);
 
     }, 15000);
 
-    return () => clearInterval(id);
+    return () => window.clearInterval(id);
 
   }, [selectedInterval]);
 
+
+  // حفظ سجل الإشارات
   useEffect(() => {
 
     localStorage.setItem(
@@ -120,6 +132,8 @@ export default function App() {
 
   }, [history]);
 
+
+  // بدء التحليل الذكي
   async function analyze() {
 
     if (!market) return;
@@ -202,6 +216,8 @@ export default function App() {
 
   }
 
+
+  // تحديث نتيجة الإشارة يدوياً
   function markResult(id, status) {
 
     setHistory(prev =>
@@ -218,6 +234,8 @@ export default function App() {
 
   }
 
+
+  // حساب إحصائيات السجل
   const stats = useMemo(() => {
 
     const closed = history.filter(x =>
@@ -244,6 +262,7 @@ export default function App() {
     };
 
   }, [history]);
+
 
   return (
 
@@ -284,6 +303,7 @@ export default function App() {
         </div>
 
       </header>
+
 
       <section className="hero">
 
@@ -335,6 +355,7 @@ export default function App() {
 
       </section>
 
+
       {error && (
 
         <div className="error-banner">
@@ -344,6 +365,7 @@ export default function App() {
         </div>
 
       )}
+
 
       <section className="metrics-grid">
 
@@ -374,6 +396,7 @@ export default function App() {
 
       </section>
 
+
       <section className="workspace">
 
         <div className="panel controls-panel">
@@ -397,6 +420,7 @@ export default function App() {
             </span>
 
           </div>
+
 
           <div className="mode-switch">
 
@@ -432,6 +456,7 @@ export default function App() {
 
           </div>
 
+
           {mode === "MAIN" && (
 
             <label className="field-label">
@@ -443,7 +468,7 @@ export default function App() {
                 value={interval}
 
                 onChange={e =>
-                  setInterval(e.target.value)
+                  setSelectedInterval(e.target.value)
                 }
 
               >
@@ -470,6 +495,7 @@ export default function App() {
 
           )}
 
+
           {mode === "SCALPING" && (
 
             <div className="fixed-interval">
@@ -483,6 +509,7 @@ export default function App() {
             </div>
 
           )}
+
 
           <div className="feed-row">
 
@@ -504,6 +531,7 @@ export default function App() {
 
           </div>
 
+
           <div className="feed-row">
 
             <span>
@@ -519,6 +547,7 @@ export default function App() {
             </b>
 
           </div>
+
 
           <button
 
@@ -546,6 +575,7 @@ export default function App() {
 
           </button>
 
+
           <button
 
             className="secondary-btn"
@@ -562,6 +592,7 @@ export default function App() {
 
           </button>
 
+
           <p className="hint">
 
             يتم تحديث البيانات تلقائياً كل 15 ثانية.
@@ -570,6 +601,7 @@ export default function App() {
           </p>
 
         </div>
+
 
         <div className="panel result-panel">
 
@@ -592,6 +624,7 @@ export default function App() {
             </span>
 
           </div>
+
 
           {!signal ? (
 
@@ -639,9 +672,11 @@ export default function App() {
 
               </div>
 
+
               <p className="rationale">
                 {signal.rationale}
               </p>
+
 
               {signal.plan && (
 
@@ -675,6 +710,7 @@ export default function App() {
 
               )}
 
+
               <div className="risk-note">
 
                 <b>
@@ -684,6 +720,7 @@ export default function App() {
                 {signal.risks}
 
               </div>
+
 
               <small className="disclaimer">
                 {signal.disclaimer}
@@ -696,6 +733,7 @@ export default function App() {
         </div>
 
       </section>
+
 
       <section className="panel history-panel">
 
@@ -731,6 +769,7 @@ export default function App() {
 
         </div>
 
+
         <div className="table-wrap">
 
           <table>
@@ -760,6 +799,7 @@ export default function App() {
               </tr>
 
             </thead>
+
 
             <tbody>
 
@@ -882,6 +922,7 @@ export default function App() {
 
         </div>
 
+
         <p className="hint">
 
           السجل محفوظ محلياً في هذا المتصفح.
@@ -890,6 +931,7 @@ export default function App() {
         </p>
 
       </section>
+
 
       <footer>
 
@@ -907,6 +949,8 @@ export default function App() {
 
 }
 
+
+// بطاقة المؤشر
 function Metric({ label, value }) {
 
   return (
@@ -927,6 +971,8 @@ function Metric({ label, value }) {
 
 }
 
+
+// بطاقة مستويات الصفقة
 function Level({ label, value }) {
 
   return (
@@ -945,4 +991,4 @@ function Level({ label, value }) {
 
   );
 
-      }
+}
