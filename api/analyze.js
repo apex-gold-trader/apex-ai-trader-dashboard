@@ -1,4 +1,5 @@
 const json = (res, status, body) => {
+
   res.status(status).setHeader(
     "Content-Type",
     "application/json; charset=utf-8"
@@ -7,10 +8,14 @@ const json = (res, status, body) => {
   res.setHeader("Cache-Control", "no-store");
 
   return res.end(JSON.stringify(body));
+
 };
 
 
+// ==================================================
 // حساب خطة الدخول ووقف الخسارة والأهداف
+// ==================================================
+
 function calculatePlan(candles, mode, direction) {
 
   const last = candles[candles.length - 1];
@@ -34,9 +39,11 @@ function calculatePlan(candles, mode, direction) {
 
   }
 
+  const recentTR = tr.slice(-14);
+
   const atr =
-    tr.slice(-14).reduce((a, b) => a + b, 0) /
-    Math.max(1, Math.min(14, tr.length));
+    recentTR.reduce((a, b) => a + b, 0) /
+    Math.max(1, recentTR.length);
 
   const swingLow = Math.min(
     ...recent.map(c => c.low)
@@ -81,9 +88,11 @@ function calculatePlan(candles, mode, direction) {
     : [1.0, 1.8, 2.7];
 
   const targets = multipliers.map(m =>
+
     direction === "BUY"
       ? last.close + risk * m
       : last.close - risk * m
+
   );
 
   return {
@@ -93,8 +102,11 @@ function calculatePlan(candles, mode, direction) {
     stopLoss: sl,
 
     takeProfits: targets.map((price, i) => ({
+
       name: `TP${i + 1}`,
+
       price
+
     })),
 
     riskDistance: risk,
@@ -106,193 +118,89 @@ function calculatePlan(candles, mode, direction) {
 }
 
 
+// ==================================================
 // استخراج النص من استجابة Interactions API
+// ==================================================
+
 function extractOutputText(data) {
 
   if (
     typeof data.output_text === "string" &&
     data.output_text.length > 0
   ) {
+
     return data.output_text;
+
   }
 
   if (!Array.isArray(data.steps)) {
+
     return "";
+
   }
 
   return data.steps
+
     .filter(step => step.type === "model_output")
+
     .flatMap(step => step.content || [])
+
     .filter(item => item.type === "text")
+
     .map(item => item.text || "")
+
     .join("");
+
 }
 
 
-// الدالة الرئيسية للتحليل
-export default async function handler(req, res) {
+// ==================================================
+// الانتظار قبل إعادة المحاولة
+// ==================================================
 
-  if (req.method !== "POST") {
+function sleep(ms) {
 
-    return json(res, 405, {
-      error: "Method not allowed"
-    });
+  return new Promise(resolve =>
 
-  }
+    setTimeout(resolve, ms)
 
+  );
 
-  // مفتاح Gemini
-  const apiKey = process.env.GEMINI_API_KEY;
-
-  if (!apiKey) {
-
-    return json(res, 503, {
-      error: "GEMINI_API_KEY is not configured on the server."
-    });
-
-  }
-
-
-  // بيانات السوق القادمة من الواجهة
-  const {
-    candles,
-    metrics,
-    mode = "MAIN",
-    interval = "15min",
-    symbol = "XAU/USD"
-  } = req.body || {};
-
-
-  // التحقق من البيانات
-  if (
-    !Array.isArray(candles) ||
-    candles.length < 30 ||
-    !metrics ||
-    !["MAIN", "SCALPING"].includes(mode)
-  ) {
-
-    return json(res, 400, {
-      error: "Invalid analysis payload."
-    });
-
-  }
-
-
-  // النموذج الجديد
-  const model = "gemini-3.8-flash";
-
-
-  // آخر 60 شمعة للتحليل
-  const recentCandles = candles.slice(-60).map(c => ({
-
-    o: c.open,
-
-    h: c.high,
-
-    l: c.low,
-
-    c: c.close
-
-  }));
-
-
-  // تعليمات التحليل
-  const prompt = `
-
-You are an advanced and cautious technical market analyst specializing in XAU/USD GOLD.
-
-Your task is to analyze the supplied market data and identify high-quality trading opportunities.
-
-Analyze:
-
-Symbol: ${symbol}
-
-Timeframe: ${interval}
-
-Trading Mode: ${mode}
-
-
-IMPORTANT DECISION RULES:
-
-1. Analyze both bullish and bearish scenarios.
-
-2. Evaluate market direction, momentum, volatility, candle structure and price behavior.
-
-3. Use only the supplied market data.
-
-4. Never invent prices, indicators or market information.
-
-5. Do not force a BUY or SELL signal.
-
-6. If the market is unclear, conflicting, weak or unsuitable, choose WAIT.
-
-7. Avoid low-quality and uncertain trading opportunities.
-
-8. Confidence must be an integer between 0 and 100.
-
-9. Confidence is an analytical estimate, NOT a guaranteed probability of profit.
-
-10. Do not claim that a trade is guaranteed to succeed.
-
-
-TRADING MODE:
-
-For MAIN mode:
-Focus on medium-term opportunities and broader market direction.
-
-For SCALPING mode:
-Focus on short-term momentum, quick price movements and immediate market structure.
-
-
-RESPONSE REQUIREMENTS:
-
-Return a valid JSON object only.
-
-The JSON must contain exactly these fields:
-
-{
-  "decision": "BUY",
-  "confidence": 85,
-  "rationale": "Brief explanation of the analysis.",
-  "risks": "Brief explanation of the main risks."
 }
 
-The decision must be exactly one of:
 
-BUY
-SELL
-WAIT
+// ==================================================
+// إنشاء طلب Gemini
+// ==================================================
+
+async function requestGemini({
+
+  apiKey,
+
+  model,
+
+  prompt,
+
+  timeout = 10000
+
+}) {
+
+  const endpoint =
+    "https://generativelanguage.googleapis.com/v1beta/interactions";
 
 
-TECHNICAL METRICS:
+  const controller = new AbortController();
 
-${JSON.stringify(metrics)}
+  const timeoutId = setTimeout(() => {
 
+    controller.abort();
 
-RECENT OHLC CANDLES:
-
-${JSON.stringify(recentCandles)}
-
-
-Final instruction:
-
-Be selective.
-
-If there is no convincing trading opportunity, return WAIT.
-
-Return JSON only.
-
-`;
+  }, timeout);
 
 
   try {
 
-    // الاتصال بـ Gemini Interactions API
-    const endpoint =
-      "https://generativelanguage.googleapis.com/v1beta/interactions";
-
-
-    const upstream = await fetch(endpoint, {
+    const response = await fetch(endpoint, {
 
       method: "POST",
 
@@ -306,11 +214,19 @@ Return JSON only.
 
       body: JSON.stringify({
 
-        model: model,
+        model,
 
         input: prompt,
 
         store: false,
+
+        generation_config: {
+
+          thinking_level: "low",
+
+          max_output_tokens: 512
+
+        },
 
         response_format: {
 
@@ -329,9 +245,13 @@ Return JSON only.
                 type: "string",
 
                 enum: [
+
                   "BUY",
+
                   "SELL",
+
                   "WAIT"
+
                 ]
 
               },
@@ -378,88 +298,510 @@ Return JSON only.
 
       }),
 
-      signal: AbortSignal.timeout(30000)
+      signal: controller.signal
 
     });
 
 
-    // قراءة استجابة Google
-    const data = await upstream.json();
+    const text = await response.text();
 
+    let data = {};
 
-    // معالجة أخطاء Google
-    if (!upstream.ok) {
+    try {
 
-      const msg =
-        data.error?.message ||
-        `Gemini returned HTTP ${upstream.status}`;
+      data = text ? JSON.parse(text) : {};
 
-      return json(res, 502, {
+    } catch {
 
-        error: msg,
-
-        provider: "Gemini",
-
-        status: upstream.status
-
-      });
+      throw new Error(
+        "Gemini returned an unreadable response."
+      );
 
     }
 
 
-    // التأكد من اكتمال التحليل
+    if (!response.ok) {
+
+      const error = new Error(
+
+        data.error?.message ||
+
+        `Gemini returned HTTP ${response.status}`
+
+      );
+
+      error.status = response.status;
+
+      error.retryable = [
+
+        408,
+        429,
+        500,
+        502,
+        503,
+        504
+
+      ].includes(response.status);
+
+      throw error;
+
+    }
+
+
     if (
       data.status &&
       data.status !== "completed"
     ) {
 
-      return json(res, 502, {
+      const error = new Error(
 
-        error: "Gemini analysis did not complete successfully.",
+        `Gemini interaction status: ${data.status}`
 
-        provider: "Gemini",
+      );
 
-        status: data.status
+      error.status = 502;
 
-      });
+      error.retryable = false;
+
+      throw error;
 
     }
 
 
-    // استخراج نتيجة النموذج
     const raw = extractOutputText(data);
 
 
     if (!raw) {
 
-      return json(res, 502, {
+      const error = new Error(
+        "Gemini returned an empty response."
+      );
 
-        error: "Gemini returned an empty response."
+      error.status = 502;
 
-      });
+      error.retryable = false;
+
+      throw error;
 
     }
 
 
-    // تحويل JSON إلى كائن
-    let ai;
+    let result;
 
     try {
 
-      ai = JSON.parse(raw);
+      result = JSON.parse(raw);
 
     } catch {
 
-      return json(res, 502, {
+      const error = new Error(
+        "Gemini returned invalid JSON."
+      );
 
-        error: "Gemini returned invalid JSON."
+      error.status = 502;
+
+      error.retryable = false;
+
+      throw error;
+
+    }
+
+
+    return result;
+
+
+  } catch (error) {
+
+    if (error.name === "AbortError") {
+
+      const timeoutError = new Error(
+        "Gemini request timed out."
+      );
+
+      timeoutError.status = 408;
+
+      timeoutError.retryable = true;
+
+      throw timeoutError;
+
+    }
+
+    throw error;
+
+  } finally {
+
+    clearTimeout(timeoutId);
+
+  }
+
+}
+
+
+// ==================================================
+// محاولة التحليل مع إعادة المحاولة
+// ==================================================
+
+async function analyzeWithRetry({
+
+  apiKey,
+
+  model,
+
+  prompt
+
+}) {
+
+  let lastError = null;
+
+  const maxAttempts = 2;
+
+
+  for (
+    let attempt = 1;
+    attempt <= maxAttempts;
+    attempt++
+  ) {
+
+    try {
+
+      return await requestGemini({
+
+        apiKey,
+
+        model,
+
+        prompt,
+
+        timeout: 10000
+
+      });
+
+    } catch (error) {
+
+      lastError = error;
+
+      if (
+        !error.retryable ||
+        attempt === maxAttempts
+      ) {
+
+        break;
+
+      }
+
+
+      // انتظار تدريجي قبل المحاولة الثانية
+      const delay = 1000 + Math.random() * 1000;
+
+      await sleep(delay);
+
+    }
+
+  }
+
+
+  // إرجاع الخطأ إلى مرحلة النموذج الاحتياطي
+  throw lastError;
+
+}
+
+
+// ==================================================
+// الدالة الرئيسية للتحليل
+// ==================================================
+
+export default async function handler(req, res) {
+
+
+  // السماح بطلب POST فقط
+  if (req.method !== "POST") {
+
+    return json(res, 405, {
+
+      error: "Method not allowed"
+
+    });
+
+  }
+
+
+  // مفتاح Gemini
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (!apiKey) {
+
+    return json(res, 503, {
+
+      error: "GEMINI_API_KEY is not configured on the server."
+
+    });
+
+  }
+
+
+  // بيانات السوق
+  const {
+
+    candles,
+
+    metrics,
+
+    mode = "MAIN",
+
+    interval = "15min",
+
+    symbol = "XAU/USD"
+
+  } = req.body || {};
+
+
+  // التحقق من صحة البيانات
+  if (
+
+    !Array.isArray(candles) ||
+
+    candles.length < 30 ||
+
+    !metrics ||
+
+    !["MAIN", "SCALPING"].includes(mode)
+
+  ) {
+
+    return json(res, 400, {
+
+      error: "Invalid analysis payload."
+
+    });
+
+  }
+
+
+  // التحقق من سلامة الشموع
+  const validCandles = candles.every(c =>
+
+    [
+
+      c.open,
+      c.high,
+      c.low,
+      c.close
+
+    ].every(value =>
+
+      Number.isFinite(Number(value))
+
+    )
+
+  );
+
+
+  if (!validCandles) {
+
+    return json(res, 400, {
+
+      error: "Market candles contain invalid prices."
+
+    });
+
+  }
+
+
+  // النموذج الأساسي والاحتياطي
+  const primaryModel = "gemini-3.8-flash";
+
+  const fallbackModel = "gemini-3.5-flash-lite";
+
+
+  // آخر 60 شمعة
+  const recentCandles = candles.slice(-60).map(c => ({
+
+    o: Number(c.open),
+
+    h: Number(c.high),
+
+    l: Number(c.low),
+
+    c: Number(c.close)
+
+  }));
+
+
+  // تقليل البيانات غير الضرورية
+  const technicalMetrics = {
+
+    price: metrics.price,
+
+    previousClose: metrics.previousClose,
+
+    change: metrics.change,
+
+    ema9: metrics.ema9,
+
+    ema21: metrics.ema21,
+
+    ema50: metrics.ema50,
+
+    rsi14: metrics.rsi14,
+
+    atr14: metrics.atr14,
+
+    lastCandleTime: metrics.lastCandleTime
+
+  };
+
+
+  // تعليمات التحليل
+  const prompt = `
+
+You are a professional and cautious XAU/USD GOLD technical market analyst.
+
+Analyze the supplied market data and identify whether a valid trading opportunity exists.
+
+MARKET:
+
+Symbol: ${symbol}
+
+Timeframe: ${interval}
+
+Mode: ${mode}
+
+
+ANALYSIS REQUIREMENTS:
+
+1. Evaluate both bullish and bearish scenarios.
+
+2. Examine market direction and trend.
+
+3. Evaluate EMA alignment and momentum.
+
+4. Evaluate RSI and ATR.
+
+5. Examine recent candle structure and price behavior.
+
+6. Consider volatility and market uncertainty.
+
+7. Use ONLY the supplied data.
+
+8. Never invent prices or indicators.
+
+9. Never force a trading signal.
+
+10. If evidence is weak, conflicting or unclear, choose WAIT.
+
+11. Avoid low-quality trading opportunities.
+
+12. Confidence must be an integer from 0 to 100.
+
+13. Confidence is an estimate, not a probability guarantee.
+
+
+TRADING MODE:
+
+MAIN:
+Focus on medium-term opportunities and broader market direction.
+
+SCALPING:
+Focus on short-term momentum and immediate price structure.
+
+
+RESPONSE FORMAT:
+
+Return ONLY a valid JSON object containing:
+
+{
+  "decision": "BUY",
+  "confidence": 85,
+  "rationale": "Brief explanation.",
+  "risks": "Brief explanation of risks."
+}
+
+The decision must be exactly:
+
+BUY
+SELL
+WAIT
+
+
+TECHNICAL METRICS:
+
+${JSON.stringify(technicalMetrics)}
+
+
+RECENT OHLC CANDLES:
+
+${JSON.stringify(recentCandles)}
+
+
+Be selective.
+
+If there is no convincing opportunity, choose WAIT.
+
+Return JSON only.
+
+`;
+
+
+  try {
+
+    let ai;
+
+    let usedModel = primaryModel;
+
+
+    // ==========================================
+    // المحاولة بالنموذج الأساسي
+    // ==========================================
+
+    try {
+
+      ai = await analyzeWithRetry({
+
+        apiKey,
+
+        model: primaryModel,
+
+        prompt
+
+      });
+
+
+    } catch (primaryError) {
+
+
+      // ========================================
+      // النموذج الاحتياطي عند فشل الأساسي
+      // ========================================
+
+      if (!primaryError.retryable) {
+
+        throw primaryError;
+
+      }
+
+
+      usedModel = fallbackModel;
+
+
+      ai = await requestGemini({
+
+        apiKey,
+
+        model: fallbackModel,
+
+        prompt,
+
+        timeout: 10000
 
       });
 
     }
 
 
-    // التحقق من القرار
+    // ==========================================
+    // التحقق من نتيجة الذكاء الاصطناعي
+    // ==========================================
+
     const decision = [
 
       "BUY",
@@ -475,7 +817,6 @@ Return JSON only.
       : "WAIT";
 
 
-    // ضبط الثقة بين 0 و100
     const confidence = Math.max(
 
       0,
@@ -491,7 +832,10 @@ Return JSON only.
     );
 
 
+    // ==========================================
     // تجهيز النتيجة النهائية
+    // ==========================================
+
     const result = {
 
       symbol,
@@ -542,17 +886,46 @@ Return JSON only.
   } catch (error) {
 
 
-    return json(res, 502, {
+    // ==========================================
+    // معالجة الأخطاء النهائية
+    // ==========================================
 
-      error:
+    let message = error.message;
 
-        error.name === "TimeoutError"
+    let status = error.status || 502;
 
-          ? "Gemini request timed out."
 
-          : "Unable to contact Gemini.",
+    if (error.name === "AbortError") {
 
-      detail: error.message
+      message = "Gemini request timed out.";
+
+      status = 504;
+
+    }
+
+
+    if (
+      status === 503 ||
+      status === 429
+    ) {
+
+      message =
+        "Gemini is temporarily overloaded. Please try again later.";
+
+    }
+
+
+    return json(res, status, {
+
+      error: message,
+
+      provider: "Gemini",
+
+      status,
+
+      retryable: Boolean(error.retryable),
+
+      generatedAt: new Date().toISOString()
 
     });
 
