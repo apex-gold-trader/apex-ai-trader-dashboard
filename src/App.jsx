@@ -12,7 +12,6 @@ const fmt = (n) =>
 const STORE = "apex_signal_history_v1";
 
 export default function App() {
-
   const [mode, setMode] = useState("MAIN");
 
   const [interval, setSelectedInterval] = useState("15min");
@@ -22,19 +21,13 @@ export default function App() {
   const [signal, setSignal] = useState(null);
 
   const [history, setHistory] = useState(() => {
-
     try {
-
       return JSON.parse(
         localStorage.getItem(STORE) || "[]"
       );
-
     } catch {
-
       return [];
-
     }
-
   });
 
   const [loadingMarket, setLoadingMarket] =
@@ -48,8 +41,6 @@ export default function App() {
   const [lastUpdated, setLastUpdated] =
     useState(null);
 
-
-  // تحديد الفريم حسب وضع التحليل
   const selectedInterval =
     mode === "SCALPING"
       ? "1min"
@@ -58,13 +49,11 @@ export default function App() {
 
   // جلب بيانات السوق
   async function loadMarket(showSpinner = false) {
-
     if (showSpinner) {
       setLoadingMarket(true);
     }
 
     try {
-
       const response = await fetch(
         `/api/market?interval=${encodeURIComponent(selectedInterval)}`
       );
@@ -72,84 +61,62 @@ export default function App() {
       const data = await response.json();
 
       if (!response.ok) {
-
         throw new Error(
           data.error || "Market request failed"
         );
-
       }
 
       setMarket(data);
-
       setLastUpdated(new Date());
-
       setError("");
 
     } catch (e) {
-
       setError(e.message);
 
     } finally {
-
       if (showSpinner) {
         setLoadingMarket(false);
       }
-
     }
-
   }
 
 
-  // تحميل بيانات السوق عند تغيير الفريم
   useEffect(() => {
-
     loadMarket(true);
-
   }, [selectedInterval]);
 
 
-  // تحديث بيانات السوق تلقائياً كل 15 ثانية
+  // تحديث بيانات السوق كل 15 ثانية
   useEffect(() => {
-
     const id = window.setInterval(() => {
-
       loadMarket(false);
-
     }, 15000);
 
     return () => window.clearInterval(id);
-
   }, [selectedInterval]);
 
 
-  // حفظ سجل الإشارات
+  // حفظ السجل
   useEffect(() => {
-
     localStorage.setItem(
       STORE,
       JSON.stringify(history.slice(0, 100))
     );
-
   }, [history]);
 
 
-  // بدء التحليل الذكي
+  // بدء التحليل
   async function analyze() {
-
     if (!market) return;
 
     setAnalyzing(true);
-
     setError("");
-
     setSignal(null);
 
     try {
-
       const response = await fetch(
         "/api/analyze",
         {
-
           method: "POST",
 
           headers: {
@@ -157,92 +124,64 @@ export default function App() {
           },
 
           body: JSON.stringify({
-
             candles: market.candles,
-
             metrics: market.metrics,
-
             mode,
-
             interval: selectedInterval,
-
             symbol: market.symbol
-
           })
-
         }
       );
 
       const data = await response.json();
 
       if (!response.ok) {
-
         throw new Error(
           data.error || "Analysis failed"
         );
-
       }
 
       setSignal(data);
 
-      if (data.decision !== "WAIT") {
-
+      if (
+        data.decision === "BUY" ||
+        data.decision === "SELL"
+      ) {
         setHistory(prev => [
-
           {
             ...data,
-
             id: `${Date.now()}`,
-
             status: "OPEN"
-
           },
-
           ...prev
-
         ].slice(0, 100));
-
       }
 
     } catch (e) {
-
       setError(e.message);
 
     } finally {
-
       setAnalyzing(false);
-
     }
-
   }
 
 
   // تحديث نتيجة الإشارة يدوياً
   function markResult(id, status) {
-
     setHistory(prev =>
-
       prev.map(item =>
-
         item.id === id
           ? { ...item, status }
           : item
-
       )
-
     );
-
   }
 
 
-  // حساب إحصائيات السجل
   const stats = useMemo(() => {
-
     const closed = history.filter(x =>
-
       x.status === "WIN" ||
       x.status === "LOSS"
-
     );
 
     const wins = closed.filter(
@@ -250,22 +189,16 @@ export default function App() {
     ).length;
 
     return {
-
       total: history.length,
-
       closed: closed.length,
-
       winRate: closed.length
         ? Math.round(wins / closed.length * 100)
         : 0
-
     };
-
   }, [history]);
 
 
   return (
-
     <main className="app-shell">
 
       <header className="topbar">
@@ -277,7 +210,6 @@ export default function App() {
           </div>
 
           <div>
-
             <strong>
               APEX <span>AI TRADER</span>
             </strong>
@@ -285,7 +217,6 @@ export default function App() {
             <small>
               INTELLIGENT MARKET ANALYSIS
             </small>
-
           </div>
 
         </div>
@@ -357,13 +288,9 @@ export default function App() {
 
 
       {error && (
-
         <div className="error-banner">
-
           ⚠ {error}
-
         </div>
-
       )}
 
 
@@ -425,33 +352,25 @@ export default function App() {
           <div className="mode-switch">
 
             <button
-
               className={
                 mode === "MAIN"
                   ? "active"
                   : ""
               }
-
               onClick={() => setMode("MAIN")}
-
             >
               التحليل الرئيسي
-
             </button>
 
             <button
-
               className={
                 mode === "SCALPING"
                   ? "active"
                   : ""
               }
-
               onClick={() => setMode("SCALPING")}
-
             >
               سكالبينج M1
-
             </button>
 
           </div>
@@ -464,13 +383,10 @@ export default function App() {
               الإطار الزمني
 
               <select
-
                 value={interval}
-
                 onChange={e =>
                   setSelectedInterval(e.target.value)
                 }
-
               >
 
                 <option value="15min">
@@ -522,11 +438,9 @@ export default function App() {
                 ? "positive"
                 : "negative"
             }>
-
               {market
                 ? "متصل"
                 : "غير متصل"}
-
             </b>
 
           </div>
@@ -539,51 +453,35 @@ export default function App() {
             </span>
 
             <b>
-
               {lastUpdated
                 ? lastUpdated.toLocaleTimeString("ar")
                 : "—"}
-
             </b>
 
           </div>
 
 
           <button
-
             className="primary-btn"
-
             disabled={!market || analyzing}
-
             onClick={analyze}
-
           >
 
             {analyzing
-
               ? <>
-
                   <span className="spinner" />
-
                   جارٍ التحليل...
-
                 </>
-
               : "✦ ابدأ التحليل الذكي"
-
             }
 
           </button>
 
 
           <button
-
             className="secondary-btn"
-
             onClick={() => loadMarket(true)}
-
             disabled={loadingMarket}
-
           >
 
             {loadingMarket
@@ -594,10 +492,8 @@ export default function App() {
 
 
           <p className="hint">
-
             يتم تحديث البيانات تلقائياً كل 15 ثانية.
             سرعة التحديث الفعلية تعتمد على مزود البيانات وحدود خطته.
-
           </p>
 
         </div>
@@ -653,9 +549,7 @@ export default function App() {
                 <span className={
                   `decision ${signal.decision.toLowerCase()}`
                 }>
-
                   {signal.decision}
-
                 </span>
 
                 <div>
@@ -680,33 +574,121 @@ export default function App() {
 
               {signal.plan && (
 
-                <div className="levels-grid">
+                <>
 
-                  <Level
-                    label="ENTRY"
-                    value={signal.plan.entry}
-                  />
-
-                  <Level
-                    label="STOP LOSS"
-                    value={signal.plan.stopLoss}
-                  />
-
-                  {signal.plan.takeProfits.map(tp => (
+                  <div className="levels-grid">
 
                     <Level
-
-                      key={tp.name}
-
-                      label={tp.name}
-
-                      value={tp.price}
-
+                      label="ENTRY"
+                      value={signal.plan.entry}
                     />
 
-                  ))}
+                    <Level
+                      label="STOP LOSS"
+                      value={signal.plan.stopLoss}
+                    />
 
-                </div>
+                    {signal.plan.takeProfits.map(tp => (
+
+                      <Level
+                        key={tp.name}
+                        label={tp.name}
+                        value={tp.price}
+                      />
+
+                    ))}
+
+                  </div>
+
+
+                  <div className="levels-grid">
+
+                    <Level
+                      label="BREAKEVEN TRIGGER"
+                      value={signal.plan.breakeven?.triggerPrice}
+                    />
+
+                    <Level
+                      label="MOVE SL TO"
+                      value={signal.plan.breakeven?.moveStopTo}
+                    />
+
+                  </div>
+
+
+                  <div className="risk-note">
+
+                    <b>
+                      تأمين الصفقة يدوياً:
+                    </b>
+
+                    <p>
+                      {signal.plan.breakeven?.instruction}
+                    </p>
+
+                  </div>
+
+
+                  <div className="risk-note">
+
+                    <b>
+                      حجم اللوت الإرشادي:
+                    </b>
+
+                    <p>
+                      التصنيف:{" "}
+                      {signal.plan.lotGuidance?.tier || "—"}
+                    </p>
+
+                    <p>
+                      معامل الحجم:{" "}
+                      {signal.plan.lotGuidance?.multiplier ?? "—"}
+                      ×
+                    </p>
+
+                    <small>
+                      {signal.plan.lotGuidance?.note}
+                    </small>
+
+                  </div>
+
+
+                  <div className="risk-note">
+
+                    <b>
+                      حالة التذبذب:
+                    </b>
+
+                    <p>
+                      {signal.plan.marketRisk?.volatility || "—"}
+                    </p>
+
+                    <p>
+                      ATR:{" "}
+                      {fmt(signal.plan.marketRisk?.atr)}
+                    </p>
+
+                    <p>
+                      مرجع ATR:{" "}
+                      {fmt(signal.plan.marketRisk?.referenceATR)}
+                    </p>
+
+                  </div>
+
+
+                  <div className="risk-note">
+
+                    <b>
+                      مرجع السيولة:
+                    </b>
+
+                    <p>
+                      {fmt(signal.plan.liquidityReference)}
+                    </p>
+
+                  </div>
+
+                </>
 
               )}
 
@@ -717,9 +699,28 @@ export default function App() {
                   مخاطر:
                 </b>
 
-                {signal.risks}
+                <p>
+                  {signal.risks}
+                </p>
 
               </div>
+
+
+              {signal.directionEvidence && (
+
+                <div className="risk-note">
+
+                  <b>
+                    أسباب الاتجاه:
+                  </b>
+
+                  <p>
+                    {signal.directionEvidence}
+                  </p>
+
+                </div>
+
+              )}
 
 
               <small className="disclaimer">
@@ -779,21 +780,13 @@ export default function App() {
               <tr>
 
                 <th>الوقت</th>
-
                 <th>النظام</th>
-
                 <th>الإشارة</th>
-
                 <th>الثقة</th>
-
                 <th>الدخول</th>
-
                 <th>وقف الخسارة</th>
-
                 <th>TP1</th>
-
                 <th>الحالة</th>
-
                 <th>تحديث النتيجة</th>
 
               </tr>
@@ -811,9 +804,7 @@ export default function App() {
                     colSpan="9"
                     className="no-data"
                   >
-
                     لا توجد إشارات محفوظة حتى الآن.
-
                   </td>
 
                 </tr>
@@ -841,9 +832,7 @@ export default function App() {
                           ? "positive"
                           : "negative"
                       }>
-
                         {item.decision}
-
                       </b>
 
                     </td>
@@ -881,25 +870,19 @@ export default function App() {
                         <>
 
                           <button
-
                             className="mini win"
-
                             onClick={() =>
                               markResult(item.id, "WIN")
                             }
-
                           >
                             ربح
                           </button>
 
                           <button
-
                             className="mini loss"
-
                             onClick={() =>
                               markResult(item.id, "LOSS")
                             }
-
                           >
                             خسارة
                           </button>
@@ -924,10 +907,8 @@ export default function App() {
 
 
         <p className="hint">
-
           السجل محفوظ محلياً في هذا المتصفح.
           تحديث WIN/LOSS يدوي للتوثيق فقط.
-
         </p>
 
       </section>
@@ -939,22 +920,18 @@ export default function App() {
 
         <span> • </span>
 
-        أداة تحليل تعليمية؛ ليست نظام تنفيذ صفقات أو ضماناً للربح.
+        أداة تحليل وتوصيات فقط؛ لا تنفذ الصفقات تلقائياً ولا تضمن الربح.
 
       </footer>
 
     </main>
-
   );
-
 }
 
 
 // بطاقة المؤشر
 function Metric({ label, value }) {
-
   return (
-
     <div className="metric-card">
 
       <span>
@@ -966,17 +943,13 @@ function Metric({ label, value }) {
       </strong>
 
     </div>
-
   );
-
 }
 
 
 // بطاقة مستويات الصفقة
 function Level({ label, value }) {
-
   return (
-
     <div className="level">
 
       <span>
@@ -988,7 +961,5 @@ function Level({ label, value }) {
       </b>
 
     </div>
-
   );
-
-}
+    }
