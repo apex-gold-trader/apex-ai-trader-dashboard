@@ -12,10 +12,6 @@ const fmt = (n) =>
 const STORE = "apex_signal_history_v1";
 
 export default function App() {
-  const [mode, setMode] = useState("MAIN");
-
-  const [interval, setSelectedInterval] = useState("15min");
-
   const [market, setMarket] = useState(null);
 
   const [signal, setSignal] = useState(null);
@@ -41,11 +37,7 @@ export default function App() {
   const [lastUpdated, setLastUpdated] =
     useState(null);
 
-  const selectedInterval =
-    mode === "SCALPING"
-      ? "1min"
-      : interval;
-
+  const selectedInterval = "1min";
 
   // جلب بيانات السوق
   async function loadMarket(showSpinner = false) {
@@ -55,7 +47,7 @@ export default function App() {
 
     try {
       const response = await fetch(
-        `/api/market?interval=${encodeURIComponent(selectedInterval)}`
+        "/api/market?interval=1min"
       );
 
       const data = await response.json();
@@ -80,21 +72,19 @@ export default function App() {
     }
   }
 
-
+  // تحميل السوق عند فتح الموقع
   useEffect(() => {
     loadMarket(true);
-  }, [selectedInterval]);
+  }, []);
 
-
-  // تحديث بيانات السوق كل 15 ثانية
+  // تحديث السوق كل 15 ثانية
   useEffect(() => {
     const id = window.setInterval(() => {
       loadMarket(false);
     }, 15000);
 
     return () => window.clearInterval(id);
-  }, [selectedInterval]);
-
+  }, []);
 
   // حفظ السجل
   useEffect(() => {
@@ -104,8 +94,7 @@ export default function App() {
     );
   }, [history]);
 
-
-  // بدء التحليل
+  // بدء تحليل M1
   async function analyze() {
     if (!market) return;
 
@@ -126,7 +115,7 @@ export default function App() {
           body: JSON.stringify({
             candles: market.candles,
             metrics: market.metrics,
-            mode,
+            mode: "SCALPING",
             interval: selectedInterval,
             symbol: market.symbol
           })
@@ -165,8 +154,7 @@ export default function App() {
     }
   }
 
-
-  // تحديث نتيجة الإشارة يدوياً
+  // تحديث نتيجة الصفقة يدوياً
   function markResult(id, status) {
     setHistory(prev =>
       prev.map(item =>
@@ -177,9 +165,18 @@ export default function App() {
     );
   }
 
+  // عرض إحصائيات سكالبينج فقط
+  const scalpingHistory = useMemo(
+    () => history.filter(
+      item =>
+        item.mode === "SCALPING" &&
+        item.interval === "1min"
+    ),
+    [history]
+  );
 
   const stats = useMemo(() => {
-    const closed = history.filter(x =>
+    const closed = scalpingHistory.filter(x =>
       x.status === "WIN" ||
       x.status === "LOSS"
     );
@@ -189,14 +186,13 @@ export default function App() {
     ).length;
 
     return {
-      total: history.length,
+      total: scalpingHistory.length,
       closed: closed.length,
       winRate: closed.length
         ? Math.round(wins / closed.length * 100)
         : 0
     };
-  }, [history]);
-
+  }, [scalpingHistory]);
 
   return (
     <main className="app-shell">
@@ -326,6 +322,9 @@ export default function App() {
 
       <section className="workspace">
 
+
+        {/* إعداد التحليل */}
+
         <div className="panel controls-panel">
 
           <div className="panel-heading">
@@ -349,82 +348,15 @@ export default function App() {
           </div>
 
 
-          <div className="mode-switch">
+          <div className="fixed-interval">
 
-            <button
-              className={
-                mode === "MAIN"
-                  ? "active"
-                  : ""
-              }
-              onClick={() => setMode("MAIN")}
-            >
-              التحليل الرئيسي
-            </button>
+            الإطار الزمني:
 
-            <button
-              className={
-                mode === "SCALPING"
-                  ? "active"
-                  : ""
-              }
-              onClick={() => setMode("SCALPING")}
-            >
-              سكالبينج M1
-            </button>
+            <b>
+              SCALPING M1 — دقيقة واحدة
+            </b>
 
           </div>
-
-
-          {mode === "MAIN" && (
-
-            <label className="field-label">
-
-              الإطار الزمني
-
-              <select
-                value={interval}
-                onChange={e =>
-                  setSelectedInterval(e.target.value)
-                }
-              >
-
-                <option value="15min">
-                  15 دقيقة
-                </option>
-
-                <option value="30min">
-                  30 دقيقة
-                </option>
-
-                <option value="1h">
-                  ساعة
-                </option>
-
-                <option value="4h">
-                  4 ساعات
-                </option>
-
-              </select>
-
-            </label>
-
-          )}
-
-
-          {mode === "SCALPING" && (
-
-            <div className="fixed-interval">
-
-              الإطار الزمني:
-
-              <b>
-                M1 — دقيقة واحدة
-              </b>
-
-            </div>
-
-          )}
 
 
           <div className="feed-row">
@@ -499,6 +431,8 @@ export default function App() {
         </div>
 
 
+        {/* نتيجة التحليل */}
+
         <div className="panel result-panel">
 
           <div className="panel-heading">
@@ -535,7 +469,7 @@ export default function App() {
               </h3>
 
               <p>
-                اختر وضع التحليل ثم اضغط على زر ابدأ التحليل الذكي.
+                اضغط على زر ابدأ التحليل الذكي للحصول على توصية سكالبينج M1.
               </p>
 
             </div>
@@ -626,28 +560,47 @@ export default function App() {
                       {signal.plan.breakeven?.instruction}
                     </p>
 
+                    <p>
+                      سعر التأمين ثابت عند إصدار التوصية ولا يتغير مع تحديث بيانات السوق.
+                    </p>
+
                   </div>
 
 
                   <div className="risk-note">
 
                     <b>
-                      حجم اللوت الإرشادي:
+                      حجم اللوت المقترح:
                     </b>
 
                     <p>
+                      اللوت:{" "}
+                      <strong>
+                        {fmt(signal.plan.lot?.value)}
+                      </strong>
+                    </p>
+
+                    <p>
                       التصنيف:{" "}
-                      {signal.plan.lotGuidance?.tier || "—"}
+                      {signal.plan.lot?.label || "—"}
                     </p>
 
                     <p>
                       معامل الحجم:{" "}
-                      {signal.plan.lotGuidance?.multiplier ?? "—"}
-                      ×
+                      {signal.plan.lot?.multiplier ?? "—"}×
+                    </p>
+
+                    <p>
+                      جودة الفرصة:{" "}
+                      {signal.plan.quality ?? "—"}%
                     </p>
 
                     <small>
-                      {signal.plan.lotGuidance?.note}
+                      {signal.plan.lot?.reason}
+                    </small>
+
+                    <small>
+                      {signal.plan.lot?.note}
                     </small>
 
                   </div>
@@ -660,17 +613,13 @@ export default function App() {
                     </b>
 
                     <p>
-                      {signal.plan.marketRisk?.volatility || "—"}
-                    </p>
-
-                    <p>
                       ATR:{" "}
-                      {fmt(signal.plan.marketRisk?.atr)}
+                      {fmt(signal.plan.atr)}
                     </p>
 
                     <p>
-                      مرجع ATR:{" "}
-                      {fmt(signal.plan.marketRisk?.referenceATR)}
+                      مسافة وقف الخسارة:{" "}
+                      {fmt(signal.plan.riskDistance)}
                     </p>
 
                   </div>
@@ -683,12 +632,33 @@ export default function App() {
                     </b>
 
                     <p>
-                      {fmt(signal.plan.liquidityReference)}
+                      القمة:{" "}
+                      {fmt(signal.plan.liquidity?.swingHigh)}
+                    </p>
+
+                    <p>
+                      القاع:{" "}
+                      {fmt(signal.plan.liquidity?.swingLow)}
                     </p>
 
                   </div>
 
                 </>
+
+              )}
+
+
+              {signal.decisionReason && (
+
+                <div className="risk-note">
+                  <b>
+                    سبب قرار النظام:
+                  </b>
+
+                  <p>
+                    {signal.decisionReason}
+                  </p>
+                </div>
 
               )}
 
@@ -706,21 +676,28 @@ export default function App() {
               </div>
 
 
-              {signal.directionEvidence && (
+              <div className="risk-note">
 
-                <div className="risk-note">
+                <b>
+                  أسباب الاتجاه الفني:
+                </b>
 
-                  <b>
-                    أسباب الاتجاه:
-                  </b>
+                <p>
+                  الاتجاه:{" "}
+                  {signal.technicalConfirmation?.direction || "—"}
+                </p>
 
-                  <p>
-                    {signal.directionEvidence}
-                  </p>
+                <p>
+                  قوة الشراء:{" "}
+                  {signal.technicalConfirmation?.buyScore ?? "—"}
+                </p>
 
-                </div>
+                <p>
+                  قوة البيع:{" "}
+                  {signal.technicalConfirmation?.sellScore ?? "—"}
+                </p>
 
-              )}
+              </div>
 
 
               <small className="disclaimer">
@@ -735,6 +712,8 @@ export default function App() {
 
       </section>
 
+
+      {/* سجل الإشارات */}
 
       <section className="panel history-panel">
 
@@ -796,7 +775,7 @@ export default function App() {
 
             <tbody>
 
-              {history.length === 0 ? (
+              {scalpingHistory.length === 0 ? (
 
                 <tr>
 
@@ -804,14 +783,14 @@ export default function App() {
                     colSpan="9"
                     className="no-data"
                   >
-                    لا توجد إشارات محفوظة حتى الآن.
+                    لا توجد إشارات سكالبينج محفوظة حتى الآن.
                   </td>
 
                 </tr>
 
               ) : (
 
-                history.map(item => (
+                scalpingHistory.map(item => (
 
                   <tr key={item.id}>
 
@@ -822,7 +801,7 @@ export default function App() {
                     </td>
 
                     <td>
-                      {item.mode}
+                      SCALPING
                     </td>
 
                     <td>
@@ -962,4 +941,4 @@ function Level({ label, value }) {
 
     </div>
   );
-    }
+            }
