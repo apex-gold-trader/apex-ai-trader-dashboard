@@ -4,142 +4,42 @@ const json = (res, status, body) => {
     "application/json; charset=utf-8"
   );
 
-  res.setHeader("Cache-Control", "no-store, max-age=0");
+  res.setHeader(
+    "Cache-Control",
+    "no-store, max-age=0"
+  );
 
   return res.end(JSON.stringify(body));
 };
 
 
-// ==================================================
-// الفريمات المدعومة
-// ==================================================
-
-const INTERVALS = new Set([
-  "1min",
-  "5min",
-  "15min",
-  "30min",
-  "45min",
-  "1h",
-  "2h",
-  "4h",
-  "8h",
-  "1day",
-  "1week",
-  "1month"
-]);
+// النظام يعتمد على فريم الدقيقة فقط
+const INTERVAL = "1min";
 
 
-// ==================================================
-// مدة كل فريم بالمللي ثانية
-// ==================================================
-
-const INTERVAL_MS = {
-  "1min": 60 * 1000,
-  "5min": 5 * 60 * 1000,
-  "15min": 15 * 60 * 1000,
-  "30min": 30 * 60 * 1000,
-  "45min": 45 * 60 * 1000,
-  "1h": 60 * 60 * 1000,
-  "2h": 2 * 60 * 60 * 1000,
-  "4h": 4 * 60 * 60 * 1000,
-  "8h": 8 * 60 * 60 * 1000,
-  "1day": 24 * 60 * 60 * 1000
-};
-
-
-// ==================================================
-// توحيد أسماء الفريمات
-// ==================================================
-
-function normalizeInterval(value) {
-
-  const original = String(value || "1min")
-    .trim()
-    .toLowerCase();
-
-  const aliases = {
-    "1m": "1min",
-    "1min": "1min",
-    "1minute": "1min",
-
-    "5m": "5min",
-    "5min": "5min",
-
-    "15m": "15min",
-    "15min": "15min",
-
-    "30m": "30min",
-    "30min": "30min",
-
-    "45m": "45min",
-    "45min": "45min",
-
-    "1h": "1h",
-    "1hr": "1h",
-    "1hour": "1h",
-
-    "2h": "2h",
-    "2hr": "2h",
-
-    "4h": "4h",
-    "4hr": "4h",
-
-    "8h": "8h",
-    "8hr": "8h",
-
-    "1d": "1day",
-    "1day": "1day",
-
-    "1w": "1week",
-    "1week": "1week",
-
-    "1mo": "1month",
-    "1month": "1month"
-  };
-
-  const normalized = aliases[original] || original;
-
-  return INTERVALS.has(normalized)
-    ? normalized
-    : null;
-}
-
-
-// ==================================================
 // حساب EMA
-// ==================================================
-
 function ema(values, period) {
-
   if (values.length < period) {
     return null;
   }
 
-  const multiplier = 2 / (period + 1);
+  const k = 2 / (period + 1);
 
-  let result =
+  let value =
     values.slice(0, period)
       .reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < values.length; i++) {
-
-    result =
-      values[i] * multiplier +
-      result * (1 - multiplier);
-
+    value =
+      values[i] * k + value * (1 - k);
   }
 
-  return result;
+  return value;
 }
 
 
-// ==================================================
-// حساب RSI بطريقة Wilder
-// ==================================================
-
+// حساب RSI
 function rsi(values, period = 14) {
-
   if (values.length <= period) {
     return null;
   }
@@ -148,55 +48,58 @@ function rsi(values, period = 14) {
   let losses = 0;
 
   for (let i = 1; i <= period; i++) {
+    const difference =
+      values[i] - values[i - 1];
 
-    const change = values[i] - values[i - 1];
-
-    gains += Math.max(change, 0);
-    losses += Math.max(-change, 0);
-
+    if (difference > 0) {
+      gains += difference;
+    } else {
+      losses -= difference;
+    }
   }
 
-  let averageGain = gains / period;
-  let averageLoss = losses / period;
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
 
-  for (let i = period + 1; i < values.length; i++) {
+  for (
+    let i = period + 1;
+    i < values.length;
+    i++
+  ) {
+    const difference =
+      values[i] - values[i - 1];
 
-    const change = values[i] - values[i - 1];
+    avgGain =
+      (
+        avgGain * (period - 1) +
+        Math.max(difference, 0)
+      ) / period;
 
-    averageGain =
-      (averageGain * (period - 1) +
-        Math.max(change, 0)) / period;
-
-    averageLoss =
-      (averageLoss * (period - 1) +
-        Math.max(-change, 0)) / period;
-
+    avgLoss =
+      (
+        avgLoss * (period - 1) +
+        Math.max(-difference, 0)
+      ) / period;
   }
 
-  if (averageGain === 0 && averageLoss === 0) {
+  if (avgLoss === 0 && avgGain === 0) {
     return 50;
   }
 
-  if (averageLoss === 0) {
+  if (avgLoss === 0) {
     return 100;
   }
 
-  if (averageGain === 0) {
+  if (avgGain === 0) {
     return 0;
   }
 
-  const rs = averageGain / averageLoss;
-
-  return 100 - 100 / (1 + rs);
+  return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
 
-// ==================================================
-// حساب ATR بطريقة Wilder
-// ==================================================
-
+// حساب ATR
 function atr(candles, period = 14) {
-
   if (candles.length <= period) {
     return null;
   }
@@ -204,61 +107,96 @@ function atr(candles, period = 14) {
   const trs = [];
 
   for (let i = 1; i < candles.length; i++) {
-
     const current = candles[i];
     const previous = candles[i - 1];
 
     trs.push(
       Math.max(
         current.high - current.low,
-        Math.abs(current.high - previous.close),
-        Math.abs(current.low - previous.close)
+        Math.abs(
+          current.high - previous.close
+        ),
+        Math.abs(
+          current.low - previous.close
+        )
       )
     );
-
   }
 
-  if (trs.length < period) {
+  const recent = trs.slice(-period);
+
+  if (recent.length < period) {
     return null;
   }
 
-  let result = trs
-    .slice(0, period)
-    .reduce((a, b) => a + b, 0) / period;
-
-  for (let i = period; i < trs.length; i++) {
-
-    result =
-      (result * (period - 1) + trs[i]) / period;
-
-  }
-
-  return result;
+  return recent.reduce(
+    (a, b) => a + b,
+    0
+  ) / period;
 }
 
 
-// ==================================================
+// تحويل وقت الشمعة إلى توقيت UTC
+function parseCandleTime(value) {
+  if (!value) {
+    return NaN;
+  }
+
+  const text = String(value).trim();
+
+  // إذا كان الوقت يحتوي على منطقة زمنية بالفعل
+  if (
+    /Z$|[+-]\d{2}:\d{2}$/.test(text)
+  ) {
+    return Date.parse(text);
+  }
+
+  // Twelve Data يعيد الوقت بصيغة UTC
+  return Date.parse(
+    `${text.replace(" ", "T")}Z`
+  );
+}
+
+
+// التحقق من اكتمال شمعة الدقيقة
+function isClosedCandle(candle, now) {
+  const timestamp = parseCandleTime(
+    candle.time
+  );
+
+  // لا نستبعد الشمعة إذا تعذر تفسير وقتها
+  if (!Number.isFinite(timestamp)) {
+    return true;
+  }
+
+  const candleDuration = 60 * 1000;
+
+  return (
+    timestamp + candleDuration <= now
+  );
+}
+
+
 // إنشاء رابط Twelve Data
-// ==================================================
-
 function createUrl(endpoint, params) {
-
   const url = new URL(
     `https://api.twelvedata.com/${endpoint}`
   );
 
-  url.search = new URLSearchParams(params).toString();
+  url.search = new URLSearchParams(
+    params
+  ).toString();
 
   return url;
 }
 
 
-// ==================================================
-// طلب بيانات Twelve Data
-// ==================================================
-
-async function fetchTwelveData(endpoint, params, apiKey) {
-
+// تنفيذ طلب Twelve Data
+async function fetchTwelveData(
+  endpoint,
+  params,
+  apiKey
+) {
   const url = createUrl(endpoint, {
     ...params,
     apikey: apiKey,
@@ -278,15 +216,11 @@ async function fetchTwelveData(endpoint, params, apiKey) {
   let data;
 
   try {
-
     data = await response.json();
-
   } catch {
-
     throw new Error(
-      `Invalid Twelve Data response: ${endpoint}`
+      `Invalid response from Twelve Data (${endpoint}).`
     );
-
   }
 
   if (
@@ -294,28 +228,27 @@ async function fetchTwelveData(endpoint, params, apiKey) {
     data.status === "error" ||
     data.code
   ) {
-
     throw new Error(
       data.message ||
       data.msg ||
-      `Twelve Data HTTP ${response.status}`
+      `Twelve Data ${endpoint} request failed: HTTP ${response.status}`
     );
-
   }
 
   return data;
 }
 
 
-// ==================================================
-// السعر المباشر
-// ==================================================
-
-async function getLatestPrice(symbol, apiKey) {
-
+// جلب السعر المباشر
+async function getLatestPrice(
+  symbol,
+  apiKey
+) {
   const data = await fetchTwelveData(
     "price",
-    { symbol },
+    {
+      symbol
+    },
     apiKey
   );
 
@@ -325,59 +258,26 @@ async function getLatestPrice(symbol, apiKey) {
     !Number.isFinite(price) ||
     price <= 0
   ) {
-
     throw new Error(
-      "Invalid live market price."
+      "Invalid latest market price."
     );
-
   }
 
   return price;
 }
 
 
-// ==================================================
-// التحقق من وقت الشمعة
-// ==================================================
-
-function parseCandleTime(value) {
-
-  const text = String(value || "").trim();
-
-  // Twelve Data يرجع الوقت بصيغة UTC عند تحديد timezone=UTC
-  const normalized = text.includes("T")
-    ? text
-    : text.replace(" ", "T");
-
-  const hasTimezone =
-    /Z$|[+-]\d{2}:\d{2}$/.test(normalized);
-
-  const date = new Date(
-    hasTimezone
-      ? normalized
-      : `${normalized}Z`
-  );
-
-  return date.getTime();
-}
-
-
-// ==================================================
-// قراءة الشموع وترتيبها
-// ==================================================
-
+// جلب شموع M1
 async function getCandles(
   symbol,
-  interval,
   outputsize,
   apiKey
 ) {
-
   const data = await fetchTwelveData(
     "time_series",
     {
       symbol,
-      interval,
+      interval: INTERVAL,
       outputsize: String(outputsize),
       order: "ASC",
       timezone: "UTC"
@@ -386,18 +286,13 @@ async function getCandles(
   );
 
   if (!Array.isArray(data.values)) {
-
     throw new Error(
-      "Twelve Data did not return candle values."
+      "Twelve Data did not return valid candle data."
     );
-
   }
 
   const candles = data.values.map(v => ({
-
     time: v.datetime,
-
-    timestamp: parseCandleTime(v.datetime),
 
     open: Number(v.open),
 
@@ -418,8 +313,7 @@ async function getCandles(
       c.open,
       c.high,
       c.low,
-      c.close,
-      c.timestamp
+      c.close
     ].every(Number.isFinite);
 
     const validPrices =
@@ -429,118 +323,87 @@ async function getCandles(
       c.low <= c.open &&
       c.low <= c.close;
 
-    return validNumbers && validPrices;
-
+    return (
+      validNumbers &&
+      validPrices &&
+      c.open > 0 &&
+      c.close > 0
+    );
   });
 
 
-  // ترتيب زمني من الأقدم إلى الأحدث
-  candles.sort(
-    (a, b) => a.timestamp - b.timestamp
+  // ترتيب الشموع من الأقدم إلى الأحدث
+  candles.sort((a, b) => {
+    return (
+      parseCandleTime(a.time) -
+      parseCandleTime(b.time)
+    );
+  });
+
+
+  // استبعاد شمعة الدقيقة غير المكتملة
+  const now = Date.now();
+
+  const closedCandles = candles.filter(
+    candle => isClosedCandle(candle, now)
   );
 
 
-  // حذف الشموع المكررة
-  const unique = [];
-
-  const seen = new Set();
-
-  for (const candle of candles) {
-
-    if (seen.has(candle.timestamp)) {
-      continue;
-    }
-
-    seen.add(candle.timestamp);
-
-    unique.push(candle);
-
-  }
-
-
-  // استبعاد الشمعة التي لم تغلق بعد
-  const duration = INTERVAL_MS[interval];
-
-  const now = Date.now();
-
-  const closedCandles = unique.filter(c => {
-
-    if (!duration) {
-      return true;
-    }
-
-    return c.timestamp + duration <= now;
-
-  });
-
-
   if (closedCandles.length < 60) {
-
     throw new Error(
-      `Not enough completed candles. Received ${closedCandles.length}.`
+      `Not enough completed M1 candles. Received ${closedCandles.length}; at least 60 are required.`
     );
-
   }
 
   return closedCandles;
-
 }
 
 
-// ==================================================
 // الدالة الرئيسية
-// ==================================================
-
 export default async function handler(req, res) {
 
   if (req.method !== "GET") {
-
     return json(res, 405, {
       error: "Method not allowed."
     });
-
   }
 
 
-  const apiKey = process.env.TWELVE_DATA_API_KEY;
+  const apiKey =
+    process.env.TWELVE_DATA_API_KEY;
 
   if (!apiKey) {
-
     return json(res, 503, {
       error: "TWELVE_DATA_API_KEY is not configured."
     });
-
   }
 
 
+  // تثبيت النظام على M1
   const requestedInterval =
     Array.isArray(req.query.interval)
       ? req.query.interval[0]
       : req.query.interval;
 
-
-  const interval = normalizeInterval(
-    requestedInterval
-  );
-
-
-  if (!interval) {
-
+  if (
+    requestedInterval &&
+    !["1min", "1m"].includes(
+      String(requestedInterval)
+        .trim()
+        .toLowerCase()
+    )
+  ) {
     return json(res, 400, {
-
-      error: "Unsupported interval.",
-
-      receivedInterval: String(
-        requestedInterval || ""
-      )
-
+      error: "This platform supports M1 scalping only.",
+      requestedInterval,
+      supportedInterval: "1min"
     });
-
   }
 
 
   const symbol = String(
-    process.env.MARKET_SYMBOL || "XAU/USD"
+    process.env.MARKET_SYMBOL ||
+    "XAU/USD"
   ).trim();
 
 
@@ -548,29 +411,33 @@ export default async function handler(req, res) {
     process.env.MARKET_OUTPUTSIZE || 200
   );
 
-
-  const outputsize = Number.isFinite(requestedOutputsize)
-
-    ? Math.min(
-        500,
-        Math.max(100, Math.floor(requestedOutputsize))
-      )
-
-    : 200;
+  const outputsize =
+    Number.isFinite(requestedOutputsize)
+      ? Math.min(
+          500,
+          Math.max(
+            100,
+            Math.floor(requestedOutputsize)
+          )
+        )
+      : 200;
 
 
   try {
 
+    // جلب السعر المباشر والشموع بالتوازي
     const [
       priceResult,
       candlesResult
     ] = await Promise.allSettled([
 
-      getLatestPrice(symbol, apiKey),
+      getLatestPrice(
+        symbol,
+        apiKey
+      ),
 
       getCandles(
         symbol,
-        interval,
         outputsize,
         apiKey
       )
@@ -578,35 +445,45 @@ export default async function handler(req, res) {
     ]);
 
 
-    if (candlesResult.status === "rejected") {
+    // الشموع ضرورية للتحليل
+    if (
+      candlesResult.status === "rejected"
+    ) {
       throw candlesResult.reason;
     }
 
 
     const candles = candlesResult.value;
 
-    const last = candles[candles.length - 1];
+    const last =
+      candles[candles.length - 1];
 
-    const previous = candles[candles.length - 2];
+    const previous =
+      candles[candles.length - 2];
 
 
+    // السعر المباشر
     const priceIsLive =
       priceResult.status === "fulfilled";
 
-
-    const livePrice = priceIsLive
-      ? priceResult.value
-      : last.close;
-
-
-    const priceSource = priceIsLive
-      ? "Twelve Data Real-Time Price"
-      : "Latest Completed Candle Close";
+    const livePrice =
+      priceIsLive
+        ? priceResult.value
+        : last.close;
 
 
-    const closes = candles.map(c => c.close);
+    const priceSource =
+      priceIsLive
+        ? "Twelve Data Real-Time Price"
+        : "Latest Completed M1 Candle Close";
 
 
+    const closes = candles.map(
+      candle => candle.close
+    );
+
+
+    // المؤشرات الفنية
     const metrics = {
 
       price: livePrice,
@@ -615,9 +492,11 @@ export default async function handler(req, res) {
 
       previousClose: previous.close,
 
-      change: livePrice - previous.close,
+      change:
+        livePrice - previous.close,
 
-      candleChange: last.close - previous.close,
+      candleChange:
+        last.close - previous.close,
 
       ema9: ema(closes, 9),
 
@@ -631,16 +510,17 @@ export default async function handler(req, res) {
 
       lastCandleTime: last.time,
 
-      lastCandleTimestamp: last.timestamp,
-
-      lastCandleClosed: true,
+      previousCandleTime: previous.time,
 
       priceSource,
 
       priceIsLive,
 
-      interval
+      interval: "1min",
 
+      candleCount: candles.length,
+
+      candlesAreClosed: true
     };
 
 
@@ -648,7 +528,9 @@ export default async function handler(req, res) {
 
       symbol,
 
-      interval,
+      interval: "1min",
+
+      timeframe: "M1",
 
       candles,
 
@@ -664,11 +546,12 @@ export default async function handler(req, res) {
 
       receivedAt: new Date().toISOString(),
 
-      warnings: priceIsLive
-        ? []
-        : [
-            "Live price unavailable. Using latest completed candle close."
-          ]
+      warnings:
+        priceIsLive
+          ? []
+          : [
+              "Latest price endpoint unavailable. Displaying the latest completed candle close instead."
+            ]
 
     });
 
@@ -679,12 +562,14 @@ export default async function handler(req, res) {
       error:
         error.name === "TimeoutError"
           ? "Market data request timed out."
-          : error.message || "Unable to retrieve market data.",
+          : error.message ||
+            "Unable to retrieve market data.",
 
-      provider: "Twelve Data"
+      provider: "Twelve Data",
+
+      interval: "1min"
 
     });
 
   }
-
 }
