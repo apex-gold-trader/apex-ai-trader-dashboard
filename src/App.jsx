@@ -12,8 +12,10 @@ const fmt = (n) =>
 const STORE = "apex_signal_history_v1";
 
 export default function App() {
-  const [market, setMarket] = useState(null);
+  const mode = "SCALPING";
+  const selectedInterval = "1min";
 
+  const [market, setMarket] = useState(null);
   const [signal, setSignal] = useState(null);
 
   const [history, setHistory] = useState(() => {
@@ -37,9 +39,8 @@ export default function App() {
   const [lastUpdated, setLastUpdated] =
     useState(null);
 
-  const selectedInterval = "1min";
 
-  // جلب بيانات السوق
+  // جلب بيانات السوق - M1 فقط
   async function loadMarket(showSpinner = false) {
     if (showSpinner) {
       setLoadingMarket(true);
@@ -47,7 +48,7 @@ export default function App() {
 
     try {
       const response = await fetch(
-        "/api/market?interval=1min"
+        `/api/market?interval=1min`
       );
 
       const data = await response.json();
@@ -72,12 +73,14 @@ export default function App() {
     }
   }
 
-  // تحميل السوق عند فتح الموقع
+
+  // تحميل بيانات السوق عند فتح الموقع
   useEffect(() => {
     loadMarket(true);
   }, []);
 
-  // تحديث السوق كل 15 ثانية
+
+  // تحديث بيانات السوق كل 15 ثانية
   useEffect(() => {
     const id = window.setInterval(() => {
       loadMarket(false);
@@ -85,6 +88,7 @@ export default function App() {
 
     return () => window.clearInterval(id);
   }, []);
+
 
   // حفظ السجل
   useEffect(() => {
@@ -94,9 +98,10 @@ export default function App() {
     );
   }, [history]);
 
-  // بدء تحليل M1
+
+  // بدء تحليل السكالبينج M1
   async function analyze() {
-    if (!market) return;
+    if (!market || analyzing) return;
 
     setAnalyzing(true);
     setError("");
@@ -116,7 +121,7 @@ export default function App() {
             candles: market.candles,
             metrics: market.metrics,
             mode: "SCALPING",
-            interval: selectedInterval,
+            interval: "1min",
             symbol: market.symbol
           })
         }
@@ -139,6 +144,7 @@ export default function App() {
         setHistory(prev => [
           {
             ...data,
+            mode: "SCALPING",
             id: `${Date.now()}`,
             status: "OPEN"
           },
@@ -154,7 +160,8 @@ export default function App() {
     }
   }
 
-  // تحديث نتيجة الصفقة يدوياً
+
+  // تحديث نتيجة الإشارة يدوياً
   function markResult(id, status) {
     setHistory(prev =>
       prev.map(item =>
@@ -165,18 +172,10 @@ export default function App() {
     );
   }
 
-  // عرض إحصائيات سكالبينج فقط
-  const scalpingHistory = useMemo(
-    () => history.filter(
-      item =>
-        item.mode === "SCALPING" &&
-        item.interval === "1min"
-    ),
-    [history]
-  );
 
+  // إحصائيات سجل الإشارات
   const stats = useMemo(() => {
-    const closed = scalpingHistory.filter(x =>
+    const closed = history.filter(x =>
       x.status === "WIN" ||
       x.status === "LOSS"
     );
@@ -186,13 +185,49 @@ export default function App() {
     ).length;
 
     return {
-      total: scalpingHistory.length,
+      total: history.length,
       closed: closed.length,
       winRate: closed.length
         ? Math.round(wins / closed.length * 100)
         : 0
     };
-  }, [scalpingHistory]);
+  }, [history]);
+
+
+  // توافق مع أسماء الحقول الجديدة والقديمة
+  const plan = signal?.plan;
+
+  const breakevenTrigger =
+    plan?.breakeven?.triggerPrice;
+
+  const breakevenStop =
+    plan?.breakeven?.stopPrice ??
+    plan?.breakeven?.moveStopTo;
+
+  const breakevenInstruction =
+    plan?.breakeven?.instruction ||
+    "عند وصول السعر إلى سعر التأمين، قم يدوياً بنقل وقف الخسارة إلى سعر الدخول.";
+
+  const lotTier =
+    plan?.lot?.tier ||
+    plan?.lotGuidance?.tier ||
+    "—";
+
+  const lotLabel =
+    plan?.lot?.label ||
+    plan?.lotSize ||
+    "تصنيف إرشادي فقط";
+
+  const lotReason =
+    plan?.lot?.reason ||
+    plan?.lotGuidance?.note ||
+    "لا يمثل هذا التصنيف حجماً رقمياً مضموناً أو آمناً.";
+
+  const takeProfits =
+    Array.isArray(plan?.takeProfits)
+      ? plan.takeProfits
+      : [];
+
 
   return (
     <main className="app-shell">
@@ -245,7 +280,7 @@ export default function App() {
           </h1>
 
           <p className="muted">
-            تحليل فني مدعوم بالذكاء الاصطناعي وإدارة مخاطر ديناميكية.
+            نظام سكالبينج ذكي ومتخصص لتحليل الذهب على فريم الدقيقة M1.
           </p>
 
         </div>
@@ -322,9 +357,6 @@ export default function App() {
 
       <section className="workspace">
 
-
-        {/* إعداد التحليل */}
-
         <div className="panel controls-panel">
 
           <div className="panel-heading">
@@ -332,7 +364,7 @@ export default function App() {
             <div>
 
               <p className="eyebrow">
-                ANALYSIS ENGINE
+                SCALPING ENGINE
               </p>
 
               <h2>
@@ -350,7 +382,7 @@ export default function App() {
 
           <div className="fixed-interval">
 
-            الإطار الزمني:
+            نظام التداول:
 
             <b>
               SCALPING M1 — دقيقة واحدة
@@ -431,8 +463,6 @@ export default function App() {
         </div>
 
 
-        {/* نتيجة التحليل */}
-
         <div className="panel result-panel">
 
           <div className="panel-heading">
@@ -450,7 +480,7 @@ export default function App() {
             </div>
 
             <span className="tag">
-              LIVE ANALYSIS
+              M1 LIVE ANALYSIS
             </span>
 
           </div>
@@ -481,7 +511,7 @@ export default function App() {
               <div className="signal-top">
 
                 <span className={
-                  `decision ${signal.decision.toLowerCase()}`
+                  `decision ${(signal.decision || "WAIT").toLowerCase()}`
                 }>
                   {signal.decision}
                 </span>
@@ -506,7 +536,7 @@ export default function App() {
               </p>
 
 
-              {signal.plan && (
+              {plan && (
 
                 <>
 
@@ -514,15 +544,15 @@ export default function App() {
 
                     <Level
                       label="ENTRY"
-                      value={signal.plan.entry}
+                      value={plan.entry}
                     />
 
                     <Level
                       label="STOP LOSS"
-                      value={signal.plan.stopLoss}
+                      value={plan.stopLoss}
                     />
 
-                    {signal.plan.takeProfits.map(tp => (
+                    {takeProfits.map(tp => (
 
                       <Level
                         key={tp.name}
@@ -539,12 +569,12 @@ export default function App() {
 
                     <Level
                       label="BREAKEVEN TRIGGER"
-                      value={signal.plan.breakeven?.triggerPrice}
+                      value={breakevenTrigger}
                     />
 
                     <Level
                       label="MOVE SL TO"
-                      value={signal.plan.breakeven?.moveStopTo}
+                      value={breakevenStop}
                     />
 
                   </div>
@@ -557,12 +587,12 @@ export default function App() {
                     </b>
 
                     <p>
-                      {signal.plan.breakeven?.instruction}
+                      {breakevenInstruction}
                     </p>
 
-                    <p>
-                      سعر التأمين ثابت عند إصدار التوصية ولا يتغير مع تحديث بيانات السوق.
-                    </p>
+                    <small>
+                      سعر التأمين هو مستوى تنبيه فقط؛ لا يتم تحريك وقف الخسارة تلقائياً.
+                    </small>
 
                   </div>
 
@@ -570,37 +600,25 @@ export default function App() {
                   <div className="risk-note">
 
                     <b>
-                      حجم اللوت المقترح:
+                      حجم اللوت الإرشادي:
                     </b>
 
                     <p>
-                      اللوت:{" "}
-                      <strong>
-                        {fmt(signal.plan.lot?.value)}
-                      </strong>
+                      تصنيف الحجم:{" "}
+                      {lotTier}
                     </p>
 
                     <p>
-                      التصنيف:{" "}
-                      {signal.plan.lot?.label || "—"}
-                    </p>
-
-                    <p>
-                      معامل الحجم:{" "}
-                      {signal.plan.lot?.multiplier ?? "—"}×
-                    </p>
-
-                    <p>
-                      جودة الفرصة:{" "}
-                      {signal.plan.quality ?? "—"}%
+                      التوصية:{" "}
+                      {lotLabel}
                     </p>
 
                     <small>
-                      {signal.plan.lot?.reason}
+                      {lotReason}
                     </small>
 
                     <small>
-                      {signal.plan.lot?.note}
+                      لا يُعرض رقم لوت فعلي لأن الثقة وحدها لا تحدد حجم مخاطرة آمن.
                     </small>
 
                   </div>
@@ -613,13 +631,17 @@ export default function App() {
                     </b>
 
                     <p>
-                      ATR:{" "}
-                      {fmt(signal.plan.atr)}
+                      {plan.marketRisk?.volatility || "—"}
                     </p>
 
                     <p>
-                      مسافة وقف الخسارة:{" "}
-                      {fmt(signal.plan.riskDistance)}
+                      ATR:{" "}
+                      {fmt(plan.marketRisk?.atr)}
+                    </p>
+
+                    <p>
+                      مرجع ATR:{" "}
+                      {fmt(plan.marketRisk?.referenceATR)}
                     </p>
 
                   </div>
@@ -632,33 +654,28 @@ export default function App() {
                     </b>
 
                     <p>
-                      القمة:{" "}
-                      {fmt(signal.plan.liquidity?.swingHigh)}
+                      {fmt(plan.liquidityReference)}
                     </p>
 
-                    <p>
-                      القاع:{" "}
-                      {fmt(signal.plan.liquidity?.swingLow)}
-                    </p>
+                    {plan.liquidity && (
+
+                      <>
+                        <p>
+                          أعلى نطاق:{" "}
+                          {fmt(plan.liquidity.swingHigh)}
+                        </p>
+
+                        <p>
+                          أدنى نطاق:{" "}
+                          {fmt(plan.liquidity.swingLow)}
+                        </p>
+                      </>
+
+                    )}
 
                   </div>
 
                 </>
-
-              )}
-
-
-              {signal.decisionReason && (
-
-                <div className="risk-note">
-                  <b>
-                    سبب قرار النظام:
-                  </b>
-
-                  <p>
-                    {signal.decisionReason}
-                  </p>
-                </div>
 
               )}
 
@@ -670,34 +687,44 @@ export default function App() {
                 </b>
 
                 <p>
-                  {signal.risks}
+                  {signal.risks || "—"}
                 </p>
 
               </div>
 
 
-              <div className="risk-note">
+              {signal.directionEvidence && (
 
-                <b>
-                  أسباب الاتجاه الفني:
-                </b>
+                <div className="risk-note">
 
-                <p>
-                  الاتجاه:{" "}
-                  {signal.technicalConfirmation?.direction || "—"}
-                </p>
+                  <b>
+                    أسباب الاتجاه:
+                  </b>
 
-                <p>
-                  قوة الشراء:{" "}
-                  {signal.technicalConfirmation?.buyScore ?? "—"}
-                </p>
+                  <p>
+                    {signal.directionEvidence}
+                  </p>
 
-                <p>
-                  قوة البيع:{" "}
-                  {signal.technicalConfirmation?.sellScore ?? "—"}
-                </p>
+                </div>
 
-              </div>
+              )}
+
+
+              {signal.decisionReason && (
+
+                <div className="risk-note">
+
+                  <b>
+                    سبب القرار:
+                  </b>
+
+                  <p>
+                    {signal.decisionReason}
+                  </p>
+
+                </div>
+
+              )}
 
 
               <small className="disclaimer">
@@ -712,8 +739,6 @@ export default function App() {
 
       </section>
 
-
-      {/* سجل الإشارات */}
 
       <section className="panel history-panel">
 
@@ -775,7 +800,7 @@ export default function App() {
 
             <tbody>
 
-              {scalpingHistory.length === 0 ? (
+              {history.length === 0 ? (
 
                 <tr>
 
@@ -783,25 +808,29 @@ export default function App() {
                     colSpan="9"
                     className="no-data"
                   >
-                    لا توجد إشارات سكالبينج محفوظة حتى الآن.
+                    لا توجد إشارات محفوظة حتى الآن.
                   </td>
 
                 </tr>
 
               ) : (
 
-                scalpingHistory.map(item => (
+                history.map(item => (
 
                   <tr key={item.id}>
 
                     <td>
-                      {new Date(
-                        item.generatedAt
-                      ).toLocaleString("ar")}
+                      {item.generatedAt
+                        ? new Date(
+                            item.generatedAt
+                          ).toLocaleString("ar")
+                        : "—"}
                     </td>
 
                     <td>
-                      SCALPING
+                      {item.mode === "SCALPING"
+                        ? "سكالبينج M1"
+                        : "سجل سابق"}
                     </td>
 
                     <td>
@@ -888,6 +917,7 @@ export default function App() {
         <p className="hint">
           السجل محفوظ محلياً في هذا المتصفح.
           تحديث WIN/LOSS يدوي للتوثيق فقط.
+          السجلات السابقة محفوظة ولا يتم حذفها.
         </p>
 
       </section>
@@ -941,4 +971,4 @@ function Level({ label, value }) {
 
     </div>
   );
-            }
+}
