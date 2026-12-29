@@ -1,5 +1,3 @@
-// api/analyze.js
-
 const json = (res, status, body) => {
   res.status(status).setHeader(
     "Content-Type",
@@ -13,23 +11,6 @@ const json = (res, status, body) => {
 
 
 // ==================================================
-// الإعدادات العامة
-// ==================================================
-
-const MODE = "SCALPING";
-const INTERVAL = "1min";
-
-const MIN_CANDLES = 60;
-
-const PRIMARY_MODEL =
-  process.env.GEMINI_MODEL || "gemini-3.8-flash";
-
-const FALLBACK_MODEL =
-  process.env.GEMINI_FALLBACK_MODEL ||
-  "gemini-3.5-flash-lite";
-
-
-// ==================================================
 // أدوات مساعدة
 // ==================================================
 
@@ -38,95 +19,15 @@ function clamp(value, min, max) {
 }
 
 
-function average(values) {
-  if (!values.length) return 0;
-
-  return values.reduce((a, b) => a + b, 0) /
-    values.length;
-}
-
-
 function roundPrice(value) {
   return Number(Number(value).toFixed(2));
 }
 
 
-function validNumber(value) {
-  const number = Number(value);
+function average(values) {
+  if (!values.length) return 0;
 
-  return Number.isFinite(number);
-}
-
-
-function safeNumber(value, fallback = 0) {
-  const number = Number(value);
-
-  return Number.isFinite(number)
-    ? number
-    : fallback;
-}
-
-
-function sleep(ms) {
-  return new Promise(resolve => {
-    setTimeout(resolve, ms);
-  });
-}
-
-
-// ==================================================
-// المتوسط المتحرك EMA
-// ==================================================
-
-function calculateEMA(values, period) {
-  if (
-    !Array.isArray(values) ||
-    values.length < period
-  ) {
-    return null;
-  }
-
-  const multiplier = 2 / (period + 1);
-
-  let ema = average(
-    values.slice(0, period)
-  );
-
-  for (
-    let i = period;
-    i < values.length;
-    i++
-  ) {
-    ema =
-      values[i] * multiplier +
-      ema * (1 - multiplier);
-  }
-
-  return ema;
-}
-
-
-// ==================================================
-// حساب True Range
-// ==================================================
-
-function calculateTrueRanges(candles) {
-  const ranges = [];
-
-  for (let i = 1; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
-
-    const tr = Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close)
-    );
-
-    ranges.push(tr);
-  }
-
-  return ranges;
+  return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
 
@@ -135,477 +36,150 @@ function calculateTrueRanges(candles) {
 // ==================================================
 
 function calculateATR(candles, period = 14) {
-  const ranges = calculateTrueRanges(candles);
 
-  if (ranges.length < period) {
-    return 0;
-  }
+  const trs = [];
 
-  return average(
-    ranges.slice(-period)
-  );
-}
+  for (let i = 1; i < candles.length; i++) {
 
+    const current = candles[i];
+    const previous = candles[i - 1];
 
-// ==================================================
-// حساب مؤشر كفاءة حركة السعر
-// ==================================================
-
-function calculateEfficiencyRatio(
-  candles,
-  period = 8
-) {
-  if (candles.length < period + 1) {
-    return 0;
-  }
-
-  const recent = candles.slice(-(period + 1));
-
-  const netMove = Math.abs(
-    recent[recent.length - 1].close -
-    recent[0].close
-  );
-
-  let totalMove = 0;
-
-  for (let i = 1; i < recent.length; i++) {
-    totalMove += Math.abs(
-      recent[i].close - recent[i - 1].close
+    trs.push(
+      Math.max(
+        current.high - current.low,
+        Math.abs(current.high - previous.close),
+        Math.abs(current.low - previous.close)
+      )
     );
   }
 
-  if (totalMove <= 0) return 0;
+  const recent = trs.slice(-period);
 
-  return netMove / totalMove;
+  return average(recent);
 }
 
 
 // ==================================================
-// تحليل الشموع والسيولة
-// ==================================================
-
-function analyzePriceStructure(candles) {
-  const last = candles[candles.length - 1];
-
-  const previous = candles[candles.length - 2];
-
-  const previousRange = candles.slice(-13, -1);
-
-  const highs = previousRange.map(c => c.high);
-  const lows = previousRange.map(c => c.low);
-
-  const recentHigh = Math.max(...highs);
-  const recentLow = Math.min(...lows);
-
-  const candleRange = Math.max(
-    last.high - last.low,
-    0.000001
-  );
-
-  const body = Math.abs(
-    last.close - last.open
-  );
-
-  const bodyRatio = body / candleRange;
-
-  const upperWick =
-    last.high - Math.max(last.open, last.close);
-
-  const lowerWick =
-    Math.min(last.open, last.close) - last.low;
-
-  const bullish = last.close > last.open;
-  const bearish = last.close < last.open;
-
-  const bullishSweep =
-    last.low < recentLow &&
-    last.close > recentLow;
-
-  const bearishSweep =
-    last.high > recentHigh &&
-    last.close < recentHigh;
-
-  const bullishBreak =
-    last.close > recentHigh;
-
-  const bearishBreak =
-    last.close < recentLow;
-
-  return {
-    recentHigh,
-    recentLow,
-
-    candleRange,
-    body,
-    bodyRatio,
-
-    upperWick,
-    lowerWick,
-
-    bullish,
-    bearish,
-
-    bullishSweep,
-    bearishSweep,
-
-    bullishBreak,
-    bearishBreak,
-
-    previousClose: previous.close
-  };
-}
-
-
-// ==================================================
-// التحليل الفني المتقدم
+// تحليل الاتجاه الفني
 // ==================================================
 
 function technicalDirection(candles, metrics) {
+
   const closes = candles.map(c => c.close);
 
   const last = candles[candles.length - 1];
+  const previous = candles[candles.length - 2];
 
-  const structure = analyzePriceStructure(candles);
-
-  const ema9 = safeNumber(metrics.ema9);
-  const ema21 = safeNumber(metrics.ema21);
-  const ema50 = safeNumber(metrics.ema50);
-
-  const rsi = safeNumber(metrics.rsi14);
-
-  const calculatedEma9 = calculateEMA(closes, 9);
-  const calculatedEma21 = calculateEMA(closes, 21);
-  const calculatedEma50 = calculateEMA(closes, 50);
-
-  const ema9Value =
-    ema9 > 0 ? ema9 : calculatedEma9;
-
-  const ema21Value =
-    ema21 > 0 ? ema21 : calculatedEma21;
-
-  const ema50Value =
-    ema50 > 0 ? ema50 : calculatedEma50;
-
-  const ema21Previous = calculateEMA(
-    closes.slice(0, -3),
-    21
-  );
+  const ema9 = Number(metrics.ema9);
+  const ema21 = Number(metrics.ema21);
+  const ema50 = Number(metrics.ema50);
+  const rsi = Number(metrics.rsi14);
 
   let buyScore = 0;
   let sellScore = 0;
 
-  const buyReasons = [];
-  const sellReasons = [];
-
-  // ----------------------------------------------
-  // 1. ترتيب المتوسطات السريعة
-  // ----------------------------------------------
-
+  // ترتيب المتوسطات المتحركة
   if (
-    ema9Value &&
-    ema21Value &&
-    ema9Value > ema21Value
+    Number.isFinite(ema9) &&
+    Number.isFinite(ema21) &&
+    ema9 > ema21
   ) {
-    buyScore += 2;
-    buyReasons.push("EMA9 أعلى من EMA21");
+    buyScore++;
   }
 
   if (
-    ema9Value &&
-    ema21Value &&
-    ema9Value < ema21Value
+    Number.isFinite(ema9) &&
+    Number.isFinite(ema21) &&
+    ema9 < ema21
   ) {
-    sellScore += 2;
-    sellReasons.push("EMA9 أسفل EMA21");
+    sellScore++;
   }
 
-  // ----------------------------------------------
-  // 2. الاتجاه العام
-  // ----------------------------------------------
-
+  // الاتجاه العام
   if (
-    ema21Value &&
-    ema50Value &&
-    ema21Value > ema50Value
+    Number.isFinite(ema21) &&
+    Number.isFinite(ema50) &&
+    ema21 > ema50
   ) {
-    buyScore += 1;
-    buyReasons.push("EMA21 أعلى من EMA50");
+    buyScore++;
   }
 
   if (
-    ema21Value &&
-    ema50Value &&
-    ema21Value < ema50Value
+    Number.isFinite(ema21) &&
+    Number.isFinite(ema50) &&
+    ema21 < ema50
   ) {
-    sellScore += 1;
-    sellReasons.push("EMA21 أسفل EMA50");
+    sellScore++;
   }
 
-  // ----------------------------------------------
-  // 3. ميل EMA21
-  // ----------------------------------------------
+  // الزخم
+  if (Number.isFinite(rsi)) {
 
-  if (
-    ema21Value &&
-    ema21Previous &&
-    ema21Value > ema21Previous
-  ) {
-    buyScore += 1;
-    buyReasons.push("ميل EMA21 صاعد");
-  }
-
-  if (
-    ema21Value &&
-    ema21Previous &&
-    ema21Value < ema21Previous
-  ) {
-    sellScore += 1;
-    sellReasons.push("ميل EMA21 هابط");
-  }
-
-  // ----------------------------------------------
-  // 4. RSI
-  // ----------------------------------------------
-
-  if (rsi >= 52 && rsi <= 70) {
-    buyScore += 1;
-    buyReasons.push("زخم RSI إيجابي");
-  }
-
-  if (rsi <= 48 && rsi >= 30) {
-    sellScore += 1;
-    sellReasons.push("زخم RSI سلبي");
-  }
-
-  // ----------------------------------------------
-  // 5. موقع السعر من EMA9
-  // ----------------------------------------------
-
-  if (
-    ema9Value &&
-    last.close > ema9Value
-  ) {
-    buyScore += 1;
-    buyReasons.push("السعر أعلى EMA9");
-  }
-
-  if (
-    ema9Value &&
-    last.close < ema9Value
-  ) {
-    sellScore += 1;
-    sellReasons.push("السعر أسفل EMA9");
-  }
-
-  // ----------------------------------------------
-  // 6. زخم آخر ثلاث شموع
-  // ----------------------------------------------
-
-  const momentumReference =
-    candles[candles.length - 4];
-
-  if (momentumReference) {
-    const momentum =
-      last.close - momentumReference.close;
-
-    if (momentum > 0) {
-      buyScore += 1;
-      buyReasons.push("زخم سعري صاعد");
+    if (rsi >= 52 && rsi <= 72) {
+      buyScore++;
     }
 
-    if (momentum < 0) {
-      sellScore += 1;
-      sellReasons.push("زخم سعري هابط");
+    if (rsi <= 48 && rsi >= 28) {
+      sellScore++;
     }
   }
 
-  // ----------------------------------------------
-  // 7. بنية السوق والسيولة
-  // ----------------------------------------------
-
-  if (
-    structure.bullishBreak ||
-    structure.bullishSweep
-  ) {
-    buyScore += 2;
-    buyReasons.push(
-      structure.bullishBreak
-        ? "اختراق قمة قصيرة"
-        : "استعادة مستوى بعد سحب سيولة"
-    );
+  // حركة السعر
+  if (last.close > previous.close) {
+    buyScore++;
   }
 
-  if (
-    structure.bearishBreak ||
-    structure.bearishSweep
-  ) {
-    sellScore += 2;
-    sellReasons.push(
-      structure.bearishBreak
-        ? "كسر قاع قصير"
-        : "رفض مستوى بعد سحب سيولة"
-    );
+  if (last.close < previous.close) {
+    sellScore++;
   }
 
-  // ----------------------------------------------
-  // 8. قوة الشمعة
-  // ----------------------------------------------
+  // اتجاه الشموع الأخيرة
+  const recent = candles.slice(-5);
 
-  if (
-    structure.bullish &&
-    structure.bodyRatio >= 0.55
-  ) {
-    buyScore += 1;
-    buyReasons.push("شمعة صاعدة بجسم قوي");
-  }
+  const bullish = recent.filter(
+    c => c.close > c.open
+  ).length;
 
-  if (
-    structure.bearish &&
-    structure.bodyRatio >= 0.55
-  ) {
-    sellScore += 1;
-    sellReasons.push("شمعة هابطة بجسم قوي");
-  }
+  const bearish = recent.filter(
+    c => c.close < c.open
+  ).length;
 
-  // ----------------------------------------------
-  // القرار الفني
-  // ----------------------------------------------
+  if (bullish >= 4) buyScore++;
+  if (bearish >= 4) sellScore++;
 
   let direction = "WAIT";
 
-  const scoreDifference =
-    Math.abs(buyScore - sellScore);
-
   if (
-    buyScore >= 7 &&
+    buyScore >= 4 &&
     buyScore >= sellScore + 2
   ) {
     direction = "BUY";
   }
 
   if (
-    sellScore >= 7 &&
+    sellScore >= 4 &&
     sellScore >= buyScore + 2
   ) {
     direction = "SELL";
   }
 
-  const winningScore =
-    direction === "BUY"
-      ? buyScore
-      : direction === "SELL"
-        ? sellScore
-        : Math.max(buyScore, sellScore);
-
-  const strength = clamp(
-    45 + winningScore * 5,
-    0,
-    100
-  );
-
   return {
     direction,
-
     buyScore,
-    sellScore,
-
-    scoreDifference,
-
-    winningScore,
-
-    strength,
-
-    buyReasons,
-    sellReasons,
-
-    structure
+    sellScore
   };
 }
 
 
 // ==================================================
-// تقييم جودة السوق
+// حساب السيولة ومناطق القمم والقيعان
 // ==================================================
 
-function evaluateMarketQuality(candles) {
-  const atr14 = calculateATR(candles, 14);
+function calculateLiquidity(candles, mode) {
 
-  const ranges = calculateTrueRanges(candles);
+  const lookback = mode === "SCALPING" ? 12 : 20;
 
-  const atrBaseline = average(
-    ranges.slice(-50)
-  );
-
-  const efficiency = calculateEfficiencyRatio(
-    candles,
-    8
-  );
-
-  const last = candles[candles.length - 1];
-
-  const volatilityRatio =
-    atrBaseline > 0
-      ? atr14 / atrBaseline
-      : 1;
-
-  const lastRange =
-    last.high - last.low;
-
-  const reasons = [];
-
-  let acceptable = true;
-
-  // لا نتداول في سوق شديد الهدوء
-  if (volatilityRatio < 0.55) {
-    acceptable = false;
-    reasons.push("التذبذب منخفض جداً");
-  }
-
-  // لا نتداول في حركة شديدة الاضطراب
-  if (volatilityRatio > 1.65) {
-    acceptable = false;
-    reasons.push("التذبذب مرتفع وغير مستقر");
-  }
-
-  // تجنب السوق العرضي
-  if (efficiency < 0.18) {
-    acceptable = false;
-    reasons.push("حركة السعر جانبية أو متداخلة");
-  }
-
-  // تجنب شمعة شديدة الاتساع
-  if (
-    atr14 > 0 &&
-    lastRange > atr14 * 2.2
-  ) {
-    acceptable = false;
-    reasons.push("آخر شمعة ذات حركة استثنائية");
-  }
-
-  return {
-    acceptable,
-
-    atr14,
-
-    atrBaseline,
-
-    volatilityRatio,
-
-    efficiency,
-
-    lastRange,
-
-    reasons
-  };
-}
-
-
-// ==================================================
-// حساب مناطق السيولة القريبة
-// ==================================================
-
-function calculateLiquidity(candles) {
-  const recent = candles.slice(-12);
+  const recent = candles.slice(-lookback);
 
   const highs = recent.map(c => c.high);
   const lows = recent.map(c => c.low);
@@ -618,317 +192,215 @@ function calculateLiquidity(candles) {
 
 
 // ==================================================
-// حساب اللوت الإرشادي
+// حساب حجم اللوت المقترح
 // ==================================================
 
-function calculateLotTier(
-  confidence,
-  volatilityRatio,
-  technicalScore
-) {
-  let numericValue = 0.01;
+function calculateLotTier(confidence, atr, price, riskDistance) {
+
+  const volatilityRatio =
+    price > 0 ? atr / price : 0;
 
   let tier = "SMALL";
   let label = "صغير";
 
-  if (confidence >= 85) {
-    numericValue = 0.03;
+  let reason =
+    "درجة الثقة أو ظروف التذبذب لا تسمح بتصنيف أعلى.";
+
+  // تصنيف الثقة مع مراعاة التذبذب
+  if (
+    confidence >= 85 &&
+    volatilityRatio < 0.003 &&
+    riskDistance > 0
+  ) {
+
     tier = "HIGH";
     label = "مرتفع";
-  } else if (confidence >= 75) {
-    numericValue = 0.02;
+
+    reason =
+      "ثقة مرتفعة وتذبذب نسبي مناسب.";
+
+  } else if (
+    confidence >= 65 &&
+    volatilityRatio < 0.005 &&
+    riskDistance > 0
+  ) {
+
     tier = "MEDIUM";
     label = "متوسط";
-  } else if (confidence >= 70) {
-    numericValue = 0.02;
-    tier = "MEDIUM";
-    label = "متوسط";
-  } else {
-    numericValue = 0.01;
-    tier = "SMALL";
-    label = "صغير";
-  }
 
-  // تخفيض اللوت عند ارتفاع التذبذب
-  if (volatilityRatio > 1.30) {
-    numericValue = Math.max(
-      0.01,
-      numericValue - 0.01
-    );
-  }
+    reason =
+      "ثقة متوسطة إلى مرتفعة مع ظروف سوق مقبولة.";
 
-  // تخفيض اللوت إذا كان التأكيد الفني أقل
-  if (technicalScore < 8) {
-    numericValue = Math.max(
-      0.01,
-      numericValue - 0.01
-    );
-  }
-
-  if (numericValue <= 0.01) {
-    tier = "SMALL";
-    label = "صغير";
-  } else if (numericValue <= 0.02) {
-    tier = "MEDIUM";
-    label = "متوسط";
-  } else {
-    tier = "HIGH";
-    label = "مرتفع";
   }
 
   return {
     tier,
-
     label,
-
-    numericValue,
-
-    reason:
-      "تم تحديد الرقم الإرشادي حسب درجة الثقة والتأكيد الفني والتذبذب.",
-
+    reason,
+    numericValue: null,
     note:
-      "اللوت رقم إرشادي فقط وليس حساباً للمخاطرة أو ربطاً برصيد ثابت. تحقق من مواصفات عقد الذهب لدى وسيطك ومن الخسارة المحتملة قبل استخدامه. لا يوجد تنفيذ تلقائي."
+      "التصنيف إرشادي وليس حجماً رقمياً للوت. تحديد اللوت الفعلي يتطلب معرفة رصيد الحساب ومواصفات عقد الوسيط وحد المخاطرة."
   };
 }
 
 
 // ==================================================
-// إنشاء خطة الصفقة الديناميكية
+// حساب الدخول ووقف الخسارة والأهداف والتأمين
 // ==================================================
 
 function calculatePlan(
   candles,
-  metrics,
+  mode,
   direction,
-  confidence,
-  technical,
-  market
+  confidence
 ) {
+
   const last = candles[candles.length - 1];
 
-  const lastClose = last.close;
+  const entry = last.close;
 
-  const livePrice = safeNumber(
-    metrics.price,
-    lastClose
+  const scalp = mode === "SCALPING";
+
+  const atr = calculateATR(
+    candles,
+    14
   );
 
-  // استخدام السعر الحالي إن كان صالحاً
-  const entry =
-    livePrice > 0
-      ? livePrice
-      : lastClose;
-
-  const atr = market.atr14;
-
-  if (
-    !Number.isFinite(atr) ||
-    atr <= 0
-  ) {
-    return {
-      valid: false,
-      reason: "تعذر حساب ATR صالح."
-    };
+  if (!Number.isFinite(atr) || atr <= 0) {
+    throw new Error("Unable to calculate valid ATR.");
   }
 
-  // منع الدخول إذا ابتعد السعر كثيراً
-  // عن آخر شمعة مكتملة
-  if (
-    Math.abs(entry - lastClose) >
-    atr * 0.70
-  ) {
-    return {
-      valid: false,
-      reason:
-        "السعر الحالي ابتعد كثيراً عن آخر شمعة مكتملة؛ تجنبنا مطاردة الحركة."
-    };
-  }
-
-  const liquidity = calculateLiquidity(candles);
-
-  const recent = candles.slice(-9);
-
-  const recentHigh = Math.max(
-    ...recent.map(c => c.high)
+  const liquidity = calculateLiquidity(
+    candles,
+    mode
   );
 
-  const recentLow = Math.min(
-    ...recent.map(c => c.low)
+  const buffer = Math.max(
+    atr * (scalp ? 0.12 : 0.20),
+    entry * 0.00005
   );
 
-  // حدود الوقف مرتبطة بالتذبذب
-  const minimumRisk = atr * 0.62;
-  const maximumRisk = atr * 1.35;
-
-  const structureBuffer = atr * 0.10;
-
-  let structuralRisk;
   let stopLoss;
+  let riskDistance;
+
+  // ==========================================
+  // وقف الخسارة BUY
+  // ==========================================
 
   if (direction === "BUY") {
-    const structuralStop =
-      recentLow - structureBuffer;
 
-    structuralRisk =
-      entry - structuralStop;
+    const structureStop =
+      liquidity.swingLow - buffer;
 
-    if (structuralRisk > maximumRisk) {
-      return {
-        valid: false,
-        reason:
-          "منطقة إبطال الشراء بعيدة جداً؛ الوقف الهيكلي يتجاوز الحد المقبول."
-      };
-    }
+    const atrStop =
+      entry - atr * (scalp ? 0.85 : 1.25);
 
-    const riskDistance = Math.max(
-      minimumRisk,
-      structuralRisk
+    stopLoss = Math.min(
+      structureStop,
+      atrStop
     );
 
-    stopLoss = entry - riskDistance;
+    riskDistance = entry - stopLoss;
 
-  } else {
-    const structuralStop =
-      recentHigh + structureBuffer;
-
-    structuralRisk =
-      structuralStop - entry;
-
-    if (structuralRisk > maximumRisk) {
-      return {
-        valid: false,
-        reason:
-          "منطقة إبطال البيع بعيدة جداً؛ الوقف الهيكلي يتجاوز الحد المقبول."
-      };
-    }
-
-    const riskDistance = Math.max(
-      minimumRisk,
-      structuralRisk
-    );
-
-    stopLoss = entry + riskDistance;
   }
 
-  const riskDistance = Math.abs(
-    entry - stopLoss
-  );
+  // ==========================================
+  // وقف الخسارة SELL
+  // ==========================================
+
+  else {
+
+    const structureStop =
+      liquidity.swingHigh + buffer;
+
+    const atrStop =
+      entry + atr * (scalp ? 0.85 : 1.25);
+
+    stopLoss = Math.max(
+      structureStop,
+      atrStop
+    );
+
+    riskDistance = stopLoss - entry;
+
+  }
 
   if (
     !Number.isFinite(riskDistance) ||
     riskDistance <= 0
   ) {
-    return {
-      valid: false,
-      reason: "مسافة وقف الخسارة غير صالحة."
-    };
+    throw new Error("Invalid stop loss distance.");
   }
 
-  // ----------------------------------------------
-  // تعديل الأهداف حسب قوة الإشارة والتذبذب
-  // ----------------------------------------------
 
-  const strengthFactor = clamp(
-    0.94 + (technical.strength - 70) / 250,
-    0.90,
-    1.10
-  );
+  // ==========================================
+  // مضاعفات الأهداف حسب النظام
+  // ==========================================
 
-  const volatilityFactor = clamp(
-    market.volatilityRatio,
-    0.80,
-    1.20
-  );
+  const multipliers = scalp
+    ? [0.65, 1.05, 1.50]
+    : [0.85, 1.45, 2.10];
 
-  const dynamicFactor =
-    strengthFactor * volatilityFactor;
 
-  const targetMultipliers = [
-    0.68,
-    1.08,
-    1.48
-  ].map(value => value * dynamicFactor);
+  // ==========================================
+  // الأهداف الثلاثة
+  // ==========================================
 
-  const takeProfits = targetMultipliers.map(
+  const takeProfits = multipliers.map(
     (multiplier, index) => {
-      const distance =
-        riskDistance * multiplier;
 
-      const price =
-        direction === "BUY"
-          ? entry + distance
-          : entry - distance;
+      const price = direction === "BUY"
+
+        ? entry + riskDistance * multiplier
+
+        : entry - riskDistance * multiplier;
 
       return {
         name: `TP${index + 1}`,
-
         price: roundPrice(price),
-
-        riskReward: Number(
-          multiplier.toFixed(2)
-        )
+        riskReward: multiplier
       };
+
     }
   );
 
-  // ----------------------------------------------
-  // فحص وجود عائق سيولة قريب جداً
-  // ----------------------------------------------
 
-  const opposingLiquidity =
-    direction === "BUY"
-      ? liquidity.swingHigh
-      : liquidity.swingLow;
-
-  const obstacleDistance =
-    direction === "BUY"
-      ? opposingLiquidity - entry
-      : entry - opposingLiquidity;
-
-  if (
-    obstacleDistance > 0 &&
-    obstacleDistance < atr * 0.35
-  ) {
-    return {
-      valid: false,
-      reason:
-        "توجد منطقة سيولة معاكسة قريبة جداً من الدخول؛ مساحة الحركة غير كافية."
-    };
-  }
-
-  // ----------------------------------------------
-  // تأمين الصفقة اليدوي
-  // ----------------------------------------------
-
-  const firstTargetDistance =
-    Math.abs(takeProfits[0].price - entry);
+  // ==========================================
+  // سعر تفعيل تأمين الصفقة
+  // ==========================================
 
   const breakevenTriggerDistance =
-    firstTargetDistance * 0.72;
+    riskDistance * (scalp ? 0.55 : 0.65);
 
   const breakevenTrigger =
     direction === "BUY"
+
       ? entry + breakevenTriggerDistance
+
       : entry - breakevenTriggerDistance;
 
+
+  // السعر الذي تنقل إليه وقف الخسارة يدوياً
   const breakevenStop = entry;
 
-  // ----------------------------------------------
-  // اللوت الإرشادي
-  // ----------------------------------------------
+
+  // ==========================================
+  // تصنيف اللوت
+  // ==========================================
 
   const lot = calculateLotTier(
     confidence,
-    market.volatilityRatio,
-    technical.winningScore
+    atr,
+    entry,
+    riskDistance
   );
 
-  // ----------------------------------------------
+
+  // ==========================================
   // النتيجة
-  // ----------------------------------------------
+  // ==========================================
 
   return {
-    valid: true,
 
     entry: roundPrice(entry),
 
@@ -938,9 +410,7 @@ function calculatePlan(
 
     riskDistance: roundPrice(riskDistance),
 
-    riskReward: targetMultipliers.map(
-      value => Number(value.toFixed(2))
-    ),
+    riskReward: multipliers,
 
     atr: roundPrice(atr),
 
@@ -954,6 +424,7 @@ function calculatePlan(
     lotSize: lot.label,
 
     breakeven: {
+
       triggerPrice: roundPrice(
         breakevenTrigger
       ),
@@ -964,23 +435,30 @@ function calculatePlan(
 
       instruction:
         "عند وصول السعر إلى مستوى التفعيل، يمكنك نقل وقف الخسارة يدوياً إلى سعر الدخول. لا يتم أي تحريك تلقائي."
+
     },
 
     modeDetails: {
-      mode: "SCALPING",
 
-      description:
-        "خطة سكالبينج M1 ديناميكية مبنية على ATR وبنية السعر والسيولة وقوة الإشارة."
+      mode: scalp ? "SCALPING" : "MAIN",
+
+      description: scalp
+        ? "خطة سكالبينج سريعة مبنية على ATR وبنية السوق القصيرة."
+        : "خطة متوسطة مبنية على ATR وبنية السوق ومناطق السيولة."
+
     }
+
   };
+
 }
 
 
 // ==================================================
-// استخراج النص من Gemini
+// استخراج النص من Gemini Interactions API
 // ==================================================
 
 function extractOutputText(data) {
+
   if (
     typeof data.output_text === "string" &&
     data.output_text.length > 0
@@ -988,26 +466,35 @@ function extractOutputText(data) {
     return data.output_text;
   }
 
-  if (Array.isArray(data.steps)) {
-    const text = data.steps
-      .filter(step => step.type === "model_output")
-      .flatMap(step => step.content || [])
-      .filter(item => item.type === "text")
-      .map(item => item.text || "")
-      .join("");
-
-    if (text) return text;
+  if (!Array.isArray(data.steps)) {
+    return "";
   }
 
-  if (Array.isArray(data.output)) {
-    return data.output
-      .flatMap(item => item.content || [])
-      .filter(item => item.type === "text")
-      .map(item => item.text || "")
-      .join("");
-  }
+  return data.steps
 
-  return "";
+    .filter(step => step.type === "model_output")
+
+    .flatMap(step => step.content || [])
+
+    .filter(item => item.type === "text")
+
+    .map(item => item.text || "")
+
+    .join("");
+
+}
+
+
+// ==================================================
+// الانتظار قبل إعادة المحاولة
+// ==================================================
+
+function sleep(ms) {
+
+  return new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+
 }
 
 
@@ -1016,6 +503,629 @@ function extractOutputText(data) {
 // ==================================================
 
 async function requestGemini({
+
+  apiKey,
+  model,
+  prompt,
+  timeout = 10000
+
+}) {
+
+  const endpoint =
+    "https://generativelanguage.googleapis.com/v1beta/interactions";
+
+  const controller = new AbortController();
+
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, timeout);
+
+  try {
+
+    const response = await fetch(endpoint, {
+
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+
+      body: JSON.stringify({
+
+        model,
+
+        input: prompt,
+
+        store: false,
+
+        generation_config: {
+          thinking_level: "low",
+          max_output_tokens: 512
+        },
+
+        response_format: {
+
+          type: "text",
+
+          mime_type: "application/json",
+
+          schema: {
+
+            type: "object",
+
+            properties: {
+
+              decision: {
+                type: "string",
+                enum: ["BUY", "SELL", "WAIT"]
+              },
+
+              confidence: {
+                type: "integer",
+                minimum: 0,
+                maximum: 100
+              },
+
+              rationale: {
+                type: "string"
+              },
+
+              risks: {
+                type: "string"
+              }
+
+            },
+
+            required: [
+              "decision",
+              "confidence",
+              "rationale",
+              "risks"
+            ]
+
+          }
+
+        }
+
+      }),
+
+      signal: controller.signal
+
+    });
+
+
+    const responseText = await response.text();
+
+    let data = {};
+
+    try {
+      data = responseText
+        ? JSON.parse(responseText)
+        : {};
+    } catch {
+      throw new Error(
+        "Gemini returned an unreadable response."
+      );
+    }
+
+
+    if (!response.ok) {
+
+      const error = new Error(
+        data.error?.message ||
+        `Gemini returned HTTP ${response.status}`
+      );
+
+      error.status = response.status;
+
+      error.retryable = [
+        408,
+        429,
+        500,
+        502,
+        503,
+        504
+      ].includes(response.status);
+
+      throw error;
+
+    }
+
+
+    if (
+      data.status &&
+      data.status !== "completed"
+    ) {
+
+      const error = new Error(
+        `Gemini interaction status: ${data.status}`
+      );
+
+      error.status = 502;
+      error.retryable = false;
+
+      throw error;
+
+    }
+
+
+    const raw = extractOutputText(data);
+
+    if (!raw) {
+
+      const error = new Error(
+        "Gemini returned an empty response."
+      );
+
+      error.status = 502;
+      error.retryable = false;
+
+      throw error;
+
+    }
+
+
+    let result;
+
+    try {
+      result = JSON.parse(raw);
+    } catch {
+      const error = new Error(
+        "Gemini returned invalid JSON."
+      );
+
+      error.status = 502;
+      error.retryable = false;
+
+      throw error;
+    }
+
+
+    return result;
+
+  } catch (error) {
+
+    if (error.name === "AbortError") {
+
+      const timeoutError = new Error(
+        "Gemini request timed out."
+      );
+
+      timeoutError.status = 408;
+      timeoutError.retryable = true;
+
+      throw timeoutError;
+
+    }
+
+    throw error;
+
+  } finally {
+
+    clearTimeout(timeoutId);
+
+  }
+
+}
+
+
+// ==================================================
+// إعادة محاولة Gemini
+// ==================================================
+
+async function analyzeWithRetry({
+
+  apiKey,
+  model,
+  prompt
+
+}) {
+
+  let lastError = null;
+
+  const maxAttempts = 2;
+
+  for (
+    let attempt = 1;
+    attempt <= maxAttempts;
+    attempt++
+  ) {
+
+    try {
+
+      return await requestGemini({
+
+        apiKey,
+        model,
+        prompt,
+        timeout: 10000
+
+      });
+
+    } catch (error) {
+
+      lastError = error;
+
+      if (
+        !error.retryable ||
+        attempt === maxAttempts
+      ) {
+        break;
+      }
+
+      await sleep(
+        1000 + Math.random() * 1000
+      );
+
+    }
+
+  }
+
+  throw lastError;
+
+}
+
+
+// ==================================================
+// الدالة الرئيسية
+// ==================================================
+
+export default async function handler(req, res) {
+
+  if (req.method !== "POST") {
+
+    return json(res, 405, {
+      error: "Method not allowed"
+    });
+
+  }
+
+
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (!apiKey) {
+
+    return json(res, 503, {
+      error: "GEMINI_API_KEY is not configured on the server."
+    });
+
+  }
+
+
+  const {
+
+    candles,
+
+    metrics,
+
+    mode = "MAIN",
+
+    interval = "15min",
+
+    symbol = "XAU/USD"
+
+  } = req.body || {};
+
+
+  // ==========================================
+  // التحقق من البيانات
+  // ==========================================
+
+  if (
+
+    !Array.isArray(candles) ||
+
+    candles.length < 30 ||
+
+    !metrics ||
+
+    !["MAIN", "SCALPING"].includes(mode)
+
+  ) {
+
+    return json(res, 400, {
+      error: "Invalid analysis payload."
+    });
+
+  }
+
+
+  const validCandles = candles.every(c => {
+
+    const values = [
+      Number(c.open),
+      Number(c.high),
+      Number(c.low),
+      Number(c.close)
+    ];
+
+    return (
+      values.every(Number.isFinite) &&
+      Number(c.high) >= Number(c.low) &&
+      Number(c.high) >= Number(c.open) &&
+      Number(c.high) >= Number(c.close) &&
+      Number(c.low) <= Number(c.open) &&
+      Number(c.low) <= Number(c.close)
+    );
+
+  });
+
+
+  if (!validCandles) {
+
+    return json(res, 400, {
+      error: "Market candles contain invalid prices."
+    });
+
+  }
+
+
+  // ==========================================
+  // النماذج
+  // ==========================================
+
+  const primaryModel = "gemini-3.8-flash";
+
+  const fallbackModel = "gemini-3.5-flash-lite";
+
+
+  // ==========================================
+  // بيانات التحليل
+  // ==========================================
+
+  const recentCandles = candles.slice(-60).map(c => ({
+
+    o: Number(c.open),
+    h: Number(c.high),
+    l: Number(c.low),
+    c: Number(c.close)
+
+  }));
+
+
+  const technicalMetrics = {
+
+    price: Number(metrics.price),
+
+    previousClose: Number(metrics.previousClose),
+
+    change: Number(metrics.change),
+
+    ema9: Number(metrics.ema9),
+
+    ema21: Number(metrics.ema21),
+
+    ema50: Number(metrics.ema50),
+
+    rsi14: Number(metrics.rsi14),
+
+    atr14: Number(metrics.atr14),
+
+    lastCandleTime: metrics.lastCandleTime
+
+  };
+
+
+  // ==========================================
+  // التحليل الفني من المؤشرات
+  // ==========================================
+
+  const technical = technicalDirection(
+    candles,
+    technicalMetrics
+  );
+
+
+  // ==========================================
+  // تعليمات Gemini
+  // ==========================================
+
+  const prompt = `
+
+You are a professional XAU/USD GOLD technical analyst.
+
+Analyze the supplied market data carefully.
+
+MARKET:
+Symbol: ${symbol}
+Timeframe: ${interval}
+Mode: ${mode}
+
+Evaluate:
+
+1. EMA 9, EMA 21 and EMA 50 alignment.
+2. RSI momentum.
+3. ATR volatility.
+4. Recent candle structure.
+5. Bullish and bearish scenarios.
+6. Trend strength.
+7. Liquidity and nearby price structure.
+8. Risk and market uncertainty.
+
+IMPORTANT:
+
+Do not invent prices or indicators.
+
+Do not guarantee profits.
+
+Do not treat confidence as a real statistical probability.
+
+A trading opportunity may be valid when confidence is 50 or higher,
+provided the market direction and technical evidence are sufficiently clear.
+
+Use WAIT when the market is genuinely unclear,
+sideways, contradictory or unsuitable.
+
+MAIN MODE:
+Focus on medium-term opportunities on the selected timeframe.
+
+SCALPING MODE:
+Focus on short-term M1 momentum and immediate price structure.
+
+Return ONLY valid JSON:
+
+{
+  "decision": "BUY",
+  "confidence": 75,
+  "rationale": "Explanation",
+  "risks": "Risks"
+}
+
+Allowed decisions:
+BUY
+SELL
+WAIT
+
+TECHNICAL METRICS:
+${JSON.stringify(technicalMetrics)}
+
+RECENT CANDLES:
+${JSON.stringify(recentCandles)}
+
+Return JSON only.
+
+`;
+
+
+  try {
+
+    let ai;
+
+    let usedModel = primaryModel;
+
+
+    // ========================================
+    // النموذج الأساسي
+    // ========================================
+
+    try {
+
+      ai = await analyzeWithRetry({
+
+        apiKey,
+        model: primaryModel,
+        prompt
+
+      });
+
+    } catch (primaryError) {
+
+      if (!primaryError.retryable) {
+        throw primaryError;
+      }
+
+      // النموذج الاحتياطي
+      usedModel = fallbackModel;
+
+      ai = await requestGemini({
+
+        apiKey,
+        model: fallbackModel,
+        prompt,
+        timeout: 10000
+
+      });
+
+    }
+
+
+    // ========================================
+    // التحقق من الثقة والقرار
+    // ========================================
+
+    const confidence = clamp(
+      Math.round(Number(ai.confidence) || 0),
+      0,
+      100
+    );
+
+
+    let decision = [
+      "BUY",
+      "SELL",
+      "WAIT"
+    ].includes(ai.decision)
+      ? ai.decision
+      : "WAIT";
+
+
+    // ========================================
+    // تحسين قاعدة WAIT
+    // ========================================
+
+    const technicalSignal = technical.direction;
+
+    let decisionReason = "";
+
+    if (
+      decision === "WAIT" &&
+      confidence >= 50 &&
+      technicalSignal !== "WAIT"
+    ) {
+
+      decision = technicalSignal;
+
+      decisionReason =
+        "تم اعتماد اتجاه فني واضح رغم أن النموذج أعاد WAIT، لأن الثقة بلغت 50% أو أكثر والمؤشرات الفنية متوافقة.";
+
+    }
+
+
+    // لا نعتمد إشارة ضعيفة الثقة
+    if (confidence < 50) {
+
+      decision = "WAIT";
+
+      decisionReason =
+        "الثقة أقل من الحد الأدنى المعتمد وهو 50%.";
+
+    }
+
+
+    // إذا كان اتجاه Gemini يعاكس الاتجاه الفني بوضوح
+    if (
+      decision !== "WAIT" &&
+      technicalSignal !== "WAIT" &&
+      decision !== technicalSignal
+    ) {
+
+      decision = "WAIT";
+
+      decisionReason =
+        "يوجد تعارض بين اتجاه النموذج والمؤشرات الفنية، لذلك تم تجنب إصدار توصية متعارضة.";
+
+    }
+
+
+    // ========================================
+    // حساب خطة الصفقة
+    // ========================================
+
+    let plan = null;
+
+    if (decision !== "WAIT") {
+
+      plan = calculatePlan(
+        candles.map(c => ({
+          open: Number(c.open),
+          high: Number(c.high),
+          low: Number(c.low),
+          close: Number(c.close)
+        })),
+        mode,
+        decision,
+        confidence
+      );
+
+    }
+
+
+    // ========================================
+    // النتيجة النهائية
+    // ========================================
+
+    async function requestGemini({
   apiKey,
   model,
   prompt,
